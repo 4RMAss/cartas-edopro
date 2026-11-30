@@ -30,13 +30,15 @@ function s.myface(c,tp)
 	return c:IsControler(tp) and c:IsLocation(LOCATION_MZONE) and c:IsFaceup()
 end
 function s.condition(e,tp,eg,ep,ev,re,r,rp)
-	if rp~=1-tp or not re:IsHasCategory(CATEGORY_ATKCHANGE|CATEGORY_DEFCHANGE) then return false end
+	if rp~=1-tp then return false end
 	if not Duel.IsExistingMatchingCard(Card.IsFaceup,tp,LOCATION_MZONE,0,1,nil) then return false end
-	if re:IsHasProperty(EFFECT_FLAG_CARD_TARGET) then
-		local g=Duel.GetChainInfo(ev,CHAININFO_TARGET_CARDS)
-		return g and g:IsExists(s.myface,1,nil,tp)
+	local g=re:IsHasProperty(EFFECT_FLAG_CARD_TARGET) and Duel.GetChainInfo(ev,CHAININFO_TARGET_CARDS) or nil
+	if re:IsHasCategory(CATEGORY_ATKCHANGE|CATEGORY_DEFCHANGE) then
+		return not g or g:IsExists(s.myface,1,nil,tp)
 	end
-	return true
+	--Many scripts don't declare that they change ATK/DEF (e.g. "Dark Jeroid"): an effect without categories
+	--that targets a face-up monster you control also counts
+	return re:GetCategory()==0 and g~=nil and g:IsExists(s.myface,1,nil,tp)
 end
 function s.target(e,tp,eg,ep,ev,re,r,rp,chk)
 	if chk==0 then return true end

@@ -27,6 +27,24 @@ function s.initial_effect(c)
 	e3:SetTargetRange(0,LOCATION_MZONE)
 	e3:SetCondition(s.econ)
 	c:RegisterEffect(e3)
+	--while you control "Harpie Lady": all monsters your opponent controls are changed to Attack Position
+	--(also the ones they Summon or Set later; Flip Effects are not activated)
+	local e4=Effect.CreateEffect(c)
+	e4:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_CONTINUOUS)
+	e4:SetCode(EVENT_ADJUST)
+	e4:SetRange(LOCATION_SZONE)
+	e4:SetCondition(s.econ)
+	e4:SetOperation(s.adjop)
+	c:RegisterEffect(e4)
+end
+function s.posfilter(c)
+	return not c:IsPosition(POS_FACEUP_ATTACK) and c:IsCanChangePosition()
+end
+function s.adjop(e,tp,eg,ep,ev,re,r,rp)
+	local g=Duel.GetMatchingGroup(s.posfilter,tp,0,LOCATION_MZONE,nil)
+	if #g==0 then return end
+	Duel.Hint(HINT_CARD,0,e:GetHandler():GetOriginalCode())
+	Duel.ChangePosition(g,POS_FACEUP_ATTACK,POS_FACEUP_ATTACK,POS_FACEUP_ATTACK,POS_FACEUP_ATTACK,true)
 end
 function s.cfilter(c)
 	return c:IsFaceup() and c:IsSetCard(0x64) and c:IsType(TYPE_MONSTER)

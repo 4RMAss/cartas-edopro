@@ -28,24 +28,43 @@ function s.activate(e,tp,eg,ep,ev,re,r,rp)
 	e2:SetOperation(s.coinop)
 	Duel.RegisterEffect(e2,tp)
 end
+--The roll already happened (its animation was shown): negate it and roll again, showing the new roll.
+--The new result is never the same as the negated one.
 function s.diceop(e,tp,eg,ep,ev,re,r,rp)
 	if e:GetLabel()~=0 then return end
 	e:SetLabel(1)
 	Duel.Hint(HINT_CARD,0,id)
-	--redo the roll: every die gets a new result, never the same as before
-	local res={Duel.GetDiceResult()}
-	for i=1,#res do
-		local n=Duel.GetRandomNumber(1,5)
-		if n>=res[i] then n=n+1 end
-		res[i]=n
-	end
-	Duel.SetDiceResult(table.unpack(res))
+	local old={Duel.GetDiceResult()}
+	local ch=Effect.CreateEffect(e:GetHandler())
+	ch:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_CONTINUOUS)
+	ch:SetCode(EFFECT_TOSS_DICE_CHOOSE)
+	ch:SetOperation(function(ce)
+		local res={}
+		for i=1,#old do
+			local n=Duel.GetRandomNumber(1,5)
+			if n>=old[i] then n=n+1 end
+			res[i]=n
+		end
+		Duel.SetDiceResult(table.unpack(res))
+		ce:Reset()
+	end)
+	Duel.RegisterEffect(ch,tp)
+	Duel.TossDice(ep,ev&0xff,ev>>16)
 end
 function s.coinop(e,tp,eg,ep,ev,re,r,rp)
 	if e:GetLabel()~=0 then return end
 	e:SetLabel(1)
 	Duel.Hint(HINT_CARD,0,id)
-	local res={Duel.GetCoinResult()}
-	for i=1,#res do res[i]=1-res[i] end
-	Duel.SetCoinResult(table.unpack(res))
+	local old={Duel.GetCoinResult()}
+	local ch=Effect.CreateEffect(e:GetHandler())
+	ch:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_CONTINUOUS)
+	ch:SetCode(EFFECT_TOSS_COIN_CHOOSE)
+	ch:SetOperation(function(ce)
+		local res={}
+		for i=1,#old do res[i]=1-old[i] end
+		Duel.SetCoinResult(table.unpack(res))
+		ce:Reset()
+	end)
+	Duel.RegisterEffect(ch,tp)
+	Duel.TossCoin(ep,ev)
 end

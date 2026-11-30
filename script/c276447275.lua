@@ -16,12 +16,15 @@ function s.initial_effect(c)
 	e1:SetTarget(s.sptg)
 	e1:SetOperation(s.spop)
 	c:RegisterEffect(e1)
-	--Transfer attacks on this card to a "Blackwing" monster you control (mandatory)
+	--Transfer attacks on this card to a "Blackwing" monster you control (as the official card changes the attack target)
 	local e2=Effect.CreateEffect(c)
 	e2:SetDescription(aux.Stringid(id,1))
 	e2:SetType(EFFECT_TYPE_SINGLE+EFFECT_TYPE_TRIGGER_F)
+	e2:SetProperty(EFFECT_FLAG_CARD_TARGET)
 	e2:SetCode(EVENT_BE_BATTLE_TARGET)
+	e2:SetRange(LOCATION_MZONE)
 	e2:SetCondition(s.cbcon)
+	e2:SetTarget(s.cbtg)
 	e2:SetOperation(s.cbop)
 	c:RegisterEffect(e2)
 end
@@ -41,20 +44,22 @@ function s.spop(e,tp,eg,ep,ev,re,r,rp)
 	local tc=Duel.GetFirstTarget()
 	if tc:IsRelateToEffect(e) then Duel.SpecialSummon(tc,0,tp,tp,false,false,POS_FACEUP) end
 end
-function s.cbfilter(c,tp)
-	return c:IsControler(tp) and c:IsFaceup() and c:IsSetCard(SET_BLACKWING)
-end
 function s.cbcon(e,tp,eg,ep,ev,re,r,rp)
-	local a=Duel.GetAttacker()
-	return a and a:IsControler(1-tp) and a:GetAttackableTarget():IsExists(s.cbfilter,1,e:GetHandler(),tp)
+	return r~=REASON_REPLACE
+end
+function s.cbfilter(c,at)
+	return c:IsFaceup() and c:IsSetCard(SET_BLACKWING) and at:IsContains(c)
+end
+function s.cbtg(e,tp,eg,ep,ev,re,r,rp,chk,chkc)
+	local at=Duel.GetAttacker():GetAttackableTarget()
+	if chkc then return chkc:IsLocation(LOCATION_MZONE) and chkc:IsControler(tp) and s.cbfilter(chkc,at) end
+	if chk==0 then return Duel.IsExistingTarget(s.cbfilter,tp,LOCATION_MZONE,0,1,e:GetHandler(),at) end
+	Duel.Hint(HINT_SELECTMSG,tp,HINTMSG_TARGET)
+	Duel.SelectTarget(tp,s.cbfilter,tp,LOCATION_MZONE,0,1,1,e:GetHandler(),at)
 end
 function s.cbop(e,tp,eg,ep,ev,re,r,rp)
-	local a=Duel.GetAttacker()
-	if not a:IsOnField() then return end
-	local g=a:GetAttackableTarget():Filter(s.cbfilter,e:GetHandler(),tp)
-	if #g==0 then return end
-	Duel.Hint(HINT_SELECTMSG,tp,HINTMSG_FACEUP)
-	local tc=g:Select(tp,1,1,nil):GetFirst()
-	Duel.HintSelection(tc)
-	Duel.ChangeAttackTarget(tc)
+	local tc=Duel.GetFirstTarget()
+	if tc and tc:IsRelateToEffect(e) and not Duel.GetAttacker():IsImmuneToEffect(e) then
+		Duel.ChangeAttackTarget(tc)
+	end
 end
