@@ -520,5 +520,20 @@
  ],
  "Zuzu": [
   "nuevos/Zuzu.ydk"
+ ],
+ "_reglas": [
+  {
+   "nota": "Jaden y Hao: si el deck lleva Damage Interest o Sabatiel es Jaden; si no, es Hao",
+   "entre": [
+    "Jaden",
+    "Supreme King (Hao)"
+   ],
+   "cartas": [
+    "Damage Interest",
+    "Sabatiel - The Philosopher's Stone"
+   ],
+   "con": "Jaden",
+   "sin": "Supreme King (Hao)"
+  }
  ]
 }
