@@ -1,48 +1,36 @@
 {
  "Atem": [
-  "Yugi Battle City V1 (Anime).ydk",
-  "Yugi Battle City V2 (Anime).ydk",
-  "Yugi Duelist Kingdom (Anime).ydk"
+  "Atem completo.ydk"
  ],
  "Yugi": [
-  "Yugi.ydk",
-  "yugi completo.ydk"
+  "Yugi completo.ydk"
  ],
  "Yugi (Manga)": [
-  "Yugi(manga).ydk"
+  "yugi M completo.ydk"
  ],
  "Little Yugi": [
   "LITTLEYUGI.ydk"
  ],
  "Kaiba": [
-  "KAIBA.ydk",
-  "Kaiba Battle City (Anime).ydk",
-  "Kaiba Duelist Kingdom (Anime).ydk"
+  "Kaiba.ydk"
  ],
  "Kaiba (Manga)": [
-  "kaiba manga 2.ydk"
+  "Kaiba M.ydk"
  ],
  "Joey": [
-  "joey completo.ydk",
-  "JOEY_024211.ydk",
-  "Joey Battle City (Anime) V1.ydk",
-  "Joey Battle City (Anime) V2.ydk",
-  "Joey Battle City Possessed (Anime).ydk",
-  "Joey Duelist Kingdom (Anime).ydk",
-  "YumavsJoey player01 じょうのうちかつや.ydk"
+  "joey completo utiles.ydk"
  ],
  "Mai": [
-  "Mai_Deck.ydk"
+  "mai.ydk"
  ],
  "Pegasus": [
   "pegasus.ydk"
  ],
  "Marik": [
-  "marik ishtar-1.ydk"
+  "marik ishtar.ydk"
  ],
  "Yami Marik": [
-  "Marik_Deck.ydk",
-  "Marik Battle City (Anime).ydk"
+  "Yami marik Completo.ydk"
  ],
  "Rebecca": [
   "rebecca.ydk"
@@ -51,7 +39,6 @@
   "the big 5 completo.ydk"
  ],
  "Yako": [
-  "YAKO.ydk",
   "yakko.ydk"
  ],
  "Aigami": [
@@ -68,50 +55,40 @@
   "Jaden_spell.ydk"
  ],
  "Jaden (Manga)": [
-  "Jaden manga full.ydk",
-  "Jaden_manga.ydk"
+  "Jaden Manga.ydk"
  ],
  "Supreme King (Hao)": [
-  "Hao.ydk",
-  "dark hao.ydk",
-  "SUPREME_KING.ydk",
-  "supreme king completo.ydk"
+  "Dark Hao.ydk"
  ],
  "Chazz": [
-  "CHAZZ_DECK1.ydk",
-  "CHAZZ_FULL_DECK.ydk",
-  "Chazz Anime Deck.ydk",
-  "Chazz_Chotnian.ydk",
-  "Chazz_Fun.ydk",
-  "Chazz_Jack.ydk"
+  "Chazz Completo .ydk"
  ],
  "Syrus": [
-  "syrus (anime) 3.ydk"
+  "Syrus Completo.ydk"
  ],
  "Zane": [
-  "zane 2.ydk"
+  "Zane completo .ydk"
  ],
  "Aster": [
   "aster completo.ydk"
  ],
  "Jim": [
-  "Jim_Deck.ydk"
+  "jim.ydk"
  ],
  "Adrian": [
-  "adrian-1.ydk"
+  "adrian.ydk"
  ],
  "Yubel": [
-  "Yubel 2.ydk",
-  "yubel vg sup.ydk"
+  "Yubel completo.ydk"
  ],
  "Brron": [
-  "Brron_Deck.ydk"
+  "Brron.ydk"
  ],
  "Sarina": [
   "Sarina.ydk"
  ],
  "Trueman": [
-  "Trueman_Deck.ydk"
+  "trueman.ydk"
  ],
  "Albert": [
   "Albert_Deck.ydk"
@@ -126,12 +103,11 @@
   "yusei completo.ydk"
  ],
  "Jack Atlas": [
-  "jack atlas.ydk",
+  "jack altas mix arc.ydk",
   "jack completo arc.ydk"
  ],
  "Crow": [
-  "crow completo.ydk",
-  "crow hogan arc v.ydk"
+  "Crow mix completo.ydk"
  ],
  "Akiza": [
   "akiza.ydk"
@@ -161,19 +137,17 @@
   "team ragnarok.ydk"
  ],
  "Yuma": [
-  "YUMA_FULL_DECK.ydk",
-  "Yuma2.ydk",
-  "YumavsJoey player00 つくも ゆうま.ydk"
+  "yuma completo.ydk"
  ],
  "Shark": [
-  "shark 2.ydk"
+  "shark.ydk"
  ],
  "Kite": [
-  "Kite_Tenjo.ydk",
-  "kite tenjo.ydk"
+  "Kaito Completo mix.ydk",
+  "Kaito Completo Zexal.ydk"
  ],
  "Alito": [
-  "Alito_Deck.ydk"
+  "alito.ydk"
  ],
  "Vetrix": [
   "vetrix.ydk"
@@ -182,22 +156,22 @@
   "yuya.ydk"
  ],
  "Declan": [
-  "DECLAN_DECK.ydk"
+  "reiji akaba.ydk"
  ],
  "Shun": [
   "shun kurosaki.ydk"
  ],
  "Yuri": [
-  "YURI_DECK_070520.ydk"
+  "yuri.ydk"
  ],
  "Serena": [
-  "serena.ydk"
+  "Serena.ydk"
  ],
  "Gongenzaka": [
   "gongezaka.ydk"
  ],
  "Alexis": [
-  "alexis ark-v.ydk"
+  "Alexis completo.ydk"
  ],
  "Blue Angel": [
   "BLUE_ANGEL_DECK.ydk"
@@ -225,6 +199,256 @@
   "t-bone full.ydk"
  ],
  "Trudge": [
-  "officer 227.ydk"
+  "officer 227.ydk",
+  "trudge.ydk"
+ ],
+ "Adrian (Manga)": [
+  "adrian (manga).ydk"
+ ],
+ "Akiza (Manga)": [
+  "akiza Manga.ydk"
+ ],
+ "Alexis (Manga)": [
+  "alexis manga.ydk"
+ ],
+ "Alister": [
+  "alister.ydk"
+ ],
+ "Anna": [
+  "ana.ydk"
+ ],
+ "Aporia": [
+  "aporia.ydk"
+ ],
+ "Aster (Manga)": [
+  "Aster Manga.ydk"
+ ],
+ "Astral": [
+  "Astral completo.ydk"
+ ],
+ "Atem (Manga)": [
+  "Atem M completo.ydk"
+ ],
+ "Atticus": [
+  "atticus.ydk"
+ ],
+ "Atticus (Manga)": [
+  "atticus (manga).ydk"
+ ],
+ "Axel": [
+  "axel.ydk"
+ ],
+ "Bakura": [
+  "yami bakura.ydk"
+ ],
+ "Bakura (Manga)": [
+  "bakura manga.ydk"
+ ],
+ "Bastion": [
+  "bastion.ydk"
+ ],
+ "Bastion (Manga)": [
+  "bastion (manga).ydk"
+ ],
+ "Battle Beast": [
+  "battle beast.ydk"
+ ],
+ "Bruno": [
+  "bruno.ydk"
+ ],
+ "Camula": [
+  "camula.ydk"
+ ],
+ "Carly": [
+  "carly.ydk"
+ ],
+ "Crow (Manga)": [
+  "crow(manga).ydk"
+ ],
+ "Crowler": [
+  "vellian crawler plus.ydk"
+ ],
+ "Darkness": [
+  "darkness .ydk"
+ ],
+ "Dartz": [
+  "dartz.ydk"
+ ],
+ "Declan (Manga)": [
+  "reiji akaba M.ydk"
+ ],
+ "Dennis": [
+  "denis.ydk"
+ ],
+ "Dextra": [
+  "dextra.ydk"
+ ],
+ "E'rah": [
+  "E Rah.ydk"
+ ],
+ "Gekko": [
+  "gekko .ydk"
+ ],
+ "Girag": [
+  "girag.ydk"
+ ],
+ "Hasselberry": [
+  "Hasselberry anime.ydk"
+ ],
+ "Isaac": [
+  "isaac.ydk"
+ ],
+ "Jack Atlas (Manga)": [
+  "jack M.ydk"
+ ],
+ "Jesse": [
+  "Jesse completo.ydk"
+ ],
+ "Joey (Manga)": [
+  "joey manga.ydk"
+ ],
+ "Julia": [
+  "julia.ydk"
+ ],
+ "Kalin Kessler (Manga)": [
+  "kalin kasser M.ydk"
+ ],
+ "Kite (Manga)": [
+  "kite tenjo M.ydk"
+ ],
+ "Kyoji": [
+  "kyoji.ydk"
+ ],
+ "Leo": [
+  "leo.ydk"
+ ],
+ "Leo & Luna": [
+  "leo & luna.ydk"
+ ],
+ "Leon": [
+  "leon wilson.ydk"
+ ],
+ "Light of Destruction": [
+  "Light of Destruction.ydk"
+ ],
+ "Luna": [
+  "luna.ydk"
+ ],
+ "Mizael": [
+  "mizael.ydk"
+ ],
+ "Nistro": [
+  "nistro.ydk"
+ ],
+ "Noah": [
+  "noah.ydk"
+ ],
+ "Quattro": [
+  "Quattro.ydk"
+ ],
+ "Quinton": [
+  "quinton.ydk"
+ ],
+ "Rafael": [
+  "Rafael.ydk"
+ ],
+ "Reggie": [
+  "reggi MacKency.ydk"
+ ],
+ "Rex Raptor": [
+  "rex raptor.ydk"
+ ],
+ "Rio": [
+  "rio kastle.ydk"
+ ],
+ "Ruri": [
+  "ruri.ydk"
+ ],
+ "Sartorius": [
+  "Sarthorius plus.ydk"
+ ],
+ "Sawatari": [
+  "sawatari.ydk"
+ ],
+ "Sect": [
+  "Sect ijuin.ydk"
+ ],
+ "Seeker": [
+  "seeker.ydk"
+ ],
+ "Sergey": [
+  "sergey.ydk"
+ ],
+ "Shark (Manga)": [
+  "shark M.ydk"
+ ],
+ "Shinji": [
+  "shinji.ydk"
+ ],
+ "Sora": [
+  "sora.ydk"
+ ],
+ "Sora (Manga)": [
+  "sora manga.ydk"
+ ],
+ "Syrus (Manga)": [
+  "syrus (manga).ydk"
+ ],
+ "Tea": [
+  "tea .ydk"
+ ],
+ "Team Taiyo": [
+  "team taiyo.ydk"
+ ],
+ "Team Unicorn": [
+  "team unicorn.ydk"
+ ],
+ "Tragoedia": [
+  "Tragoedia Completo.ydk"
+ ],
+ "Trey": [
+  "trey.ydk"
+ ],
+ "Tristan": [
+  "tristan.ydk"
+ ],
+ "Tyler Sisters": [
+  "tayler twins.ydk"
+ ],
+ "Vector": [
+  "vector-1.ydk"
+ ],
+ "Viper": [
+  "viper.ydk"
+ ],
+ "Weebel": [
+  "weebel.ydk"
+ ],
+ "Yami Marik (Manga)": [
+  "yami marik manga.ydk"
+ ],
+ "Yugo": [
+  "yugo.ydk"
+ ],
+ "Yuma (Manga)": [
+  "Yuma M.ydk"
+ ],
+ "Yusei (Manga)": [
+  "yusei manga.ydk"
+ ],
+ "Yuto": [
+  "yuto.ydk"
+ ],
+ "Yuya (Manga)": [
+  "yuya M.ydk"
+ ],
+ "Z-ARC": [
+  "ARC-V_Z-ARC.ydk"
+ ],
+ "Zigfried": [
+  "Zigfried Loy.ydk"
+ ],
+ "Zuzu": [
+  "Zuzu.ydk"
  ]
 }
