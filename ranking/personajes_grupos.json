@@ -543,14 +543,16 @@
    "con": "Supreme King (Hao)"
   },
   {
-   "nota": "Jaden y Hao: si el deck lleva Damage Interest o Sabatiel es Jaden; si no, es Hao",
+   "nota": "Jaden y Hao: si el deck lleva Damage Interest, Sabatiel, Rainbow Neos o Neos Wiseman (también versiones anime) es Jaden; si no, es Hao",
    "entre": [
     "Jaden",
     "Supreme King (Hao)"
    ],
    "cartas": [
     "Damage Interest",
-    "Sabatiel - The Philosopher's Stone"
+    "Sabatiel - The Philosopher's Stone",
+    "Rainbow Neos",
+    "Neos Wiseman"
    ],
    "con": "Jaden",
    "sin": "Supreme King (Hao)"
