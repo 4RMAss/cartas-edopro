@@ -197,8 +197,8 @@ class Characters:
             # las cartas que usan muchos personajes (Pot of Greed...) pesan poco
             self.weight = {k: math.log(1 + n / c) for k, c in df.items()}
             self.unseen = math.log(1 + n)
-            self.rules = [(set(r["entre"]), {int(i) for i in r["cartas"]}, r["con"], r["sin"])
-                          for r in data.get("reglas") or [] if r.get("entre") and r.get("con") and r.get("sin")]
+            self.rules = [(set(r["entre"]), {int(i) for i in r["cartas"]}, r["con"], r.get("sin"))
+                          for r in data.get("reglas") or [] if r.get("entre") and r.get("con")]
             self.mtime = mtime
 
     def detect(self, cards):
@@ -218,9 +218,14 @@ class Characters:
                 tie = len(common) / (len(ref) or 1)
                 if score > best_score or (score == best_score and tie > best_tie):
                     best, best_score, best_tie = char, score, tie
-            for chars, ids, with_cards, without in self.rules:
-                if best in chars:  # p. ej. Jaden lleva Damage Interest o Sabatiel; Hao no
-                    best = with_cards if ids & set(cards) else without
+            for chars, ids, with_cards, without in self.rules:  # en orden: decide la primera que aplique
+                if best in chars:  # p. ej. Hao lleva Evil HEROs o Dark Fusion; Jaden, Damage Interest o Sabatiel
+                    if ids & set(cards):
+                        best = with_cards
+                        break
+                    if without:
+                        best = without
+                        break
         pct = round(100 * best_score)
         return (best if pct >= MIN_PCT else None), pct
 

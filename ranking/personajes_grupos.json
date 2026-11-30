@@ -523,6 +523,26 @@
  ],
  "_reglas": [
   {
+   "nota": "Hao: si el deck lleva cartas del main o extra deck de Hao que Jaden no usa (también sus versiones anime), es Hao",
+   "entre": [
+    "Jaden",
+    "Supreme King (Hao)"
+   ],
+   "cartas": [
+    "Evil HERO Malicious Edge",
+    "Evil HERO Infernal Gainer",
+    "Evil HERO Infernal Prodigy",
+    "Evil HERO Wild Cyclone",
+    "Evil HERO Lightning Golem",
+    "Evil HERO Inferno Wing",
+    "Evil HERO Infernal Sniper",
+    "Dark Fusion",
+    "Vicious Claw",
+    "Evil Blast"
+   ],
+   "con": "Supreme King (Hao)"
+  },
+  {
    "nota": "Jaden y Hao: si el deck lleva Damage Interest o Sabatiel es Jaden; si no, es Hao",
    "entre": [
     "Jaden",
