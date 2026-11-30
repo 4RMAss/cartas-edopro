@@ -1,48 +1,74 @@
 {
  "Atem": [
-  "Atem completo.ydk"
+  "Yugi Battle City V1 (Anime).ydk",
+  "Yugi Battle City V2 (Anime).ydk",
+  "Yugi Duelist Kingdom (Anime).ydk",
+  "nuevos/Atem completo.ydk"
  ],
  "Yugi": [
-  "Yugi completo.ydk"
+  "Yugi.ydk",
+  "yugi completo.ydk",
+  "nuevos/Yugi completo.ydk"
  ],
  "Yugi (Manga)": [
-  "yugi M completo.ydk"
+  "Yugi(manga).ydk",
+  "nuevos/yugi M completo.ydk"
  ],
  "Little Yugi": [
   "LITTLEYUGI.ydk"
  ],
  "Kaiba": [
-  "Kaiba.ydk"
+  "KAIBA.ydk",
+  "Kaiba Battle City (Anime).ydk",
+  "Kaiba Duelist Kingdom (Anime).ydk",
+  "nuevos/Kaiba.ydk"
  ],
  "Kaiba (Manga)": [
-  "Kaiba M.ydk"
+  "kaiba manga 2.ydk",
+  "nuevos/Kaiba M.ydk"
  ],
  "Joey": [
-  "joey completo utiles.ydk"
+  "joey completo.ydk",
+  "JOEY_024211.ydk",
+  "Joey Battle City (Anime) V1.ydk",
+  "Joey Battle City (Anime) V2.ydk",
+  "Joey Battle City Possessed (Anime).ydk",
+  "Joey Duelist Kingdom (Anime).ydk",
+  "YumavsJoey player01 じょうのうちかつや.ydk",
+  "nuevos/joey completo utiles.ydk"
  ],
  "Mai": [
-  "mai.ydk"
+  "Mai_Deck.ydk",
+  "nuevos/mai.ydk"
  ],
  "Pegasus": [
-  "pegasus.ydk"
+  "pegasus.ydk",
+  "nuevos/pegasus.ydk"
  ],
  "Marik": [
-  "marik ishtar.ydk"
+  "marik ishtar-1.ydk"
  ],
  "Yami Marik": [
-  "Yami marik Completo.ydk"
+  "Marik_Deck.ydk",
+  "Marik Battle City (Anime).ydk",
+  "nuevos/Yami marik Completo.ydk"
  ],
  "Rebecca": [
-  "rebecca.ydk"
+  "rebecca.ydk",
+  "nuevos/rebecca.ydk"
  ],
  "The Big Five": [
-  "the big 5 completo.ydk"
+  "the big 5 completo.ydk",
+  "nuevos/the big 5 completo.ydk"
  ],
  "Yako": [
-  "yakko.ydk"
+  "YAKO.ydk",
+  "yakko.ydk",
+  "nuevos/yakko.ydk"
  ],
  "Aigami": [
-  "aigami.ydk"
+  "aigami.ydk",
+  "nuevos/aigami.ydk"
  ],
  "Jaden": [
   "JADEN_FULL_DECK.ydk",
@@ -55,40 +81,60 @@
   "Jaden_spell.ydk"
  ],
  "Jaden (Manga)": [
-  "Jaden Manga.ydk"
+  "Jaden manga full.ydk",
+  "Jaden_manga.ydk",
+  "nuevos/Jaden Manga.ydk"
  ],
  "Supreme King (Hao)": [
-  "Dark Hao.ydk"
+  "Hao.ydk",
+  "dark hao.ydk",
+  "SUPREME_KING.ydk",
+  "supreme king completo.ydk",
+  "nuevos/Dark Hao.ydk"
  ],
  "Chazz": [
-  "Chazz Completo .ydk"
+  "CHAZZ_DECK1.ydk",
+  "CHAZZ_FULL_DECK.ydk",
+  "Chazz Anime Deck.ydk",
+  "Chazz_Chotnian.ydk",
+  "Chazz_Fun.ydk",
+  "Chazz_Jack.ydk",
+  "nuevos/Chazz Completo .ydk"
  ],
  "Syrus": [
-  "Syrus Completo.ydk"
+  "syrus (anime) 3.ydk",
+  "nuevos/Syrus Completo.ydk"
  ],
  "Zane": [
-  "Zane completo .ydk"
+  "zane 2.ydk",
+  "nuevos/Zane completo .ydk"
  ],
  "Aster": [
   "aster completo.ydk"
  ],
  "Jim": [
-  "jim.ydk"
+  "Jim_Deck.ydk",
+  "nuevos/jim.ydk"
  ],
  "Adrian": [
-  "adrian.ydk"
+  "adrian-1.ydk",
+  "nuevos/adrian.ydk"
  ],
  "Yubel": [
-  "Yubel completo.ydk"
+  "Yubel 2.ydk",
+  "yubel vg sup.ydk",
+  "nuevos/Yubel completo.ydk"
  ],
  "Brron": [
-  "Brron.ydk"
+  "Brron_Deck.ydk",
+  "nuevos/Brron.ydk"
  ],
  "Sarina": [
   "Sarina.ydk"
  ],
  "Trueman": [
-  "trueman.ydk"
+  "Trueman_Deck.ydk",
+  "nuevos/trueman.ydk"
  ],
  "Albert": [
   "Albert_Deck.ydk"
@@ -97,29 +143,37 @@
   "Grimley_Deck.ydk"
  ],
  "Koyo": [
-  "Koyo .ydk"
+  "Koyo .ydk",
+  "nuevos/Koyo .ydk"
  ],
  "Yusei": [
   "yusei completo.ydk"
  ],
  "Jack Atlas": [
-  "jack altas mix arc.ydk",
-  "jack completo arc.ydk"
+  "jack atlas.ydk",
+  "jack completo arc.ydk",
+  "nuevos/jack altas mix arc.ydk",
+  "nuevos/jack completo arc.ydk"
  ],
  "Crow": [
-  "Crow mix completo.ydk"
+  "crow completo.ydk",
+  "crow hogan arc v.ydk",
+  "nuevos/Crow mix completo.ydk"
  ],
  "Akiza": [
-  "akiza.ydk"
+  "akiza.ydk",
+  "nuevos/akiza.ydk"
  ],
  "Kalin Kessler": [
-  "kalin kasser.ydk"
+  "kalin kasser.ydk",
+  "nuevos/kalin kasser.ydk"
  ],
  "Rex Goodwin": [
   "rex goodwin.ydk"
  ],
  "Rex Goodwin (Manga)": [
-  "rex goodwin Manga.ydk"
+  "rex goodwin Manga.ydk",
+  "nuevos/rex goodwin Manga.ydk"
  ],
  "Roman": [
   "Roman_Deck.ydk"
@@ -134,44 +188,60 @@
   "Graddy_Deck.ydk"
  ],
  "Team Ragnarok": [
-  "team ragnarok.ydk"
+  "team ragnarok.ydk",
+  "nuevos/team ragnarok.ydk"
  ],
  "Yuma": [
-  "yuma completo.ydk"
+  "YUMA_FULL_DECK.ydk",
+  "Yuma2.ydk",
+  "YumavsJoey player00 つくも ゆうま.ydk",
+  "nuevos/yuma completo.ydk"
  ],
  "Shark": [
-  "shark.ydk"
+  "shark 2.ydk",
+  "nuevos/shark.ydk"
  ],
  "Kite": [
-  "Kaito Completo mix.ydk",
-  "Kaito Completo Zexal.ydk"
+  "Kite_Tenjo.ydk",
+  "kite tenjo.ydk",
+  "nuevos/Kaito Completo mix.ydk",
+  "nuevos/Kaito Completo Zexal.ydk"
  ],
  "Alito": [
-  "alito.ydk"
+  "Alito_Deck.ydk",
+  "nuevos/alito.ydk"
  ],
  "Vetrix": [
-  "vetrix.ydk"
+  "vetrix.ydk",
+  "nuevos/vetrix.ydk"
  ],
  "Yuya": [
-  "yuya.ydk"
+  "yuya.ydk",
+  "nuevos/yuya.ydk"
  ],
  "Declan": [
-  "reiji akaba.ydk"
+  "DECLAN_DECK.ydk",
+  "nuevos/reiji akaba.ydk"
  ],
  "Shun": [
-  "shun kurosaki.ydk"
+  "shun kurosaki.ydk",
+  "nuevos/shun kurosaki.ydk"
  ],
  "Yuri": [
-  "yuri.ydk"
+  "YURI_DECK_070520.ydk",
+  "nuevos/yuri.ydk"
  ],
  "Serena": [
-  "Serena.ydk"
+  "serena.ydk",
+  "nuevos/Serena.ydk"
  ],
  "Gongenzaka": [
-  "gongezaka.ydk"
+  "gongezaka.ydk",
+  "nuevos/gongezaka.ydk"
  ],
  "Alexis": [
-  "Alexis completo.ydk"
+  "alexis ark-v.ydk",
+  "nuevos/Alexis completo.ydk"
  ],
  "Blue Angel": [
   "BLUE_ANGEL_DECK.ydk"
@@ -200,255 +270,255 @@
  ],
  "Trudge": [
   "officer 227.ydk",
-  "trudge.ydk"
+  "nuevos/trudge.ydk"
  ],
  "Adrian (Manga)": [
-  "adrian (manga).ydk"
+  "nuevos/adrian (manga).ydk"
  ],
  "Akiza (Manga)": [
-  "akiza Manga.ydk"
+  "nuevos/akiza Manga.ydk"
  ],
  "Alexis (Manga)": [
-  "alexis manga.ydk"
+  "nuevos/alexis manga.ydk"
  ],
  "Alister": [
-  "alister.ydk"
+  "nuevos/alister.ydk"
  ],
  "Anna": [
-  "ana.ydk"
+  "nuevos/ana.ydk"
  ],
  "Aporia": [
-  "aporia.ydk"
+  "nuevos/aporia.ydk"
  ],
  "Aster (Manga)": [
-  "Aster Manga.ydk"
+  "nuevos/Aster Manga.ydk"
  ],
  "Astral": [
-  "Astral completo.ydk"
+  "nuevos/Astral completo.ydk"
  ],
  "Atem (Manga)": [
-  "Atem M completo.ydk"
+  "nuevos/Atem M completo.ydk"
  ],
  "Atticus": [
-  "atticus.ydk"
+  "nuevos/atticus.ydk"
  ],
  "Atticus (Manga)": [
-  "atticus (manga).ydk"
+  "nuevos/atticus (manga).ydk"
  ],
  "Axel": [
-  "axel.ydk"
+  "nuevos/axel.ydk"
  ],
  "Bakura": [
-  "yami bakura.ydk"
+  "nuevos/yami bakura.ydk"
  ],
  "Bakura (Manga)": [
-  "bakura manga.ydk"
+  "nuevos/bakura manga.ydk"
  ],
  "Bastion": [
-  "bastion.ydk"
+  "nuevos/bastion.ydk"
  ],
  "Bastion (Manga)": [
-  "bastion (manga).ydk"
+  "nuevos/bastion (manga).ydk"
  ],
  "Battle Beast": [
-  "battle beast.ydk"
+  "nuevos/battle beast.ydk"
  ],
  "Bruno": [
-  "bruno.ydk"
+  "nuevos/bruno.ydk"
  ],
  "Camula": [
-  "camula.ydk"
+  "nuevos/camula.ydk"
  ],
  "Carly": [
-  "carly.ydk"
+  "nuevos/carly.ydk"
  ],
  "Crow (Manga)": [
-  "crow(manga).ydk"
+  "nuevos/crow(manga).ydk"
  ],
  "Crowler": [
-  "vellian crawler plus.ydk"
+  "nuevos/vellian crawler plus.ydk"
  ],
  "Darkness": [
-  "darkness .ydk"
+  "nuevos/darkness .ydk"
  ],
  "Dartz": [
-  "dartz.ydk"
+  "nuevos/dartz.ydk"
  ],
  "Declan (Manga)": [
-  "reiji akaba M.ydk"
+  "nuevos/reiji akaba M.ydk"
  ],
  "Dennis": [
-  "denis.ydk"
+  "nuevos/denis.ydk"
  ],
  "Dextra": [
-  "dextra.ydk"
+  "nuevos/dextra.ydk"
  ],
  "E'rah": [
-  "E Rah.ydk"
+  "nuevos/E Rah.ydk"
  ],
  "Gekko": [
-  "gekko .ydk"
+  "nuevos/gekko .ydk"
  ],
  "Girag": [
-  "girag.ydk"
+  "nuevos/girag.ydk"
  ],
  "Hasselberry": [
-  "Hasselberry anime.ydk"
+  "nuevos/Hasselberry anime.ydk"
  ],
  "Isaac": [
-  "isaac.ydk"
+  "nuevos/isaac.ydk"
  ],
  "Jack Atlas (Manga)": [
-  "jack M.ydk"
+  "nuevos/jack M.ydk"
  ],
  "Jesse": [
-  "Jesse completo.ydk"
+  "nuevos/Jesse completo.ydk"
  ],
  "Joey (Manga)": [
-  "joey manga.ydk"
+  "nuevos/joey manga.ydk"
  ],
  "Julia": [
-  "julia.ydk"
+  "nuevos/julia.ydk"
  ],
  "Kalin Kessler (Manga)": [
-  "kalin kasser M.ydk"
+  "nuevos/kalin kasser M.ydk"
  ],
  "Kite (Manga)": [
-  "kite tenjo M.ydk"
+  "nuevos/kite tenjo M.ydk"
  ],
  "Kyoji": [
-  "kyoji.ydk"
+  "nuevos/kyoji.ydk"
  ],
  "Leo": [
-  "leo.ydk"
+  "nuevos/leo.ydk"
  ],
  "Leo & Luna": [
-  "leo & luna.ydk"
+  "nuevos/leo & luna.ydk"
  ],
  "Leon": [
-  "leon wilson.ydk"
+  "nuevos/leon wilson.ydk"
  ],
  "Light of Destruction": [
-  "Light of Destruction.ydk"
+  "nuevos/Light of Destruction.ydk"
  ],
  "Luna": [
-  "luna.ydk"
+  "nuevos/luna.ydk"
  ],
  "Mizael": [
-  "mizael.ydk"
+  "nuevos/mizael.ydk"
  ],
  "Nistro": [
-  "nistro.ydk"
+  "nuevos/nistro.ydk"
  ],
  "Noah": [
-  "noah.ydk"
+  "nuevos/noah.ydk"
  ],
  "Quattro": [
-  "Quattro.ydk"
+  "nuevos/Quattro.ydk"
  ],
  "Quinton": [
-  "quinton.ydk"
+  "nuevos/quinton.ydk"
  ],
  "Rafael": [
-  "Rafael.ydk"
+  "nuevos/Rafael.ydk"
  ],
  "Reggie": [
-  "reggi MacKency.ydk"
+  "nuevos/reggi MacKency.ydk"
  ],
  "Rex Raptor": [
-  "rex raptor.ydk"
+  "nuevos/rex raptor.ydk"
  ],
  "Rio": [
-  "rio kastle.ydk"
+  "nuevos/rio kastle.ydk"
  ],
  "Ruri": [
-  "ruri.ydk"
+  "nuevos/ruri.ydk"
  ],
  "Sartorius": [
-  "Sarthorius plus.ydk"
+  "nuevos/Sarthorius plus.ydk"
  ],
  "Sawatari": [
-  "sawatari.ydk"
+  "nuevos/sawatari.ydk"
  ],
  "Sect": [
-  "Sect ijuin.ydk"
+  "nuevos/Sect ijuin.ydk"
  ],
  "Seeker": [
-  "seeker.ydk"
+  "nuevos/seeker.ydk"
  ],
  "Sergey": [
-  "sergey.ydk"
+  "nuevos/sergey.ydk"
  ],
  "Shark (Manga)": [
-  "shark M.ydk"
+  "nuevos/shark M.ydk"
  ],
  "Shinji": [
-  "shinji.ydk"
+  "nuevos/shinji.ydk"
  ],
  "Sora": [
-  "sora.ydk"
+  "nuevos/sora.ydk"
  ],
  "Sora (Manga)": [
-  "sora manga.ydk"
+  "nuevos/sora manga.ydk"
  ],
  "Syrus (Manga)": [
-  "syrus (manga).ydk"
+  "nuevos/syrus (manga).ydk"
  ],
  "Tea": [
-  "tea .ydk"
+  "nuevos/tea .ydk"
  ],
  "Team Taiyo": [
-  "team taiyo.ydk"
+  "nuevos/team taiyo.ydk"
  ],
  "Team Unicorn": [
-  "team unicorn.ydk"
+  "nuevos/team unicorn.ydk"
  ],
  "Tragoedia": [
-  "Tragoedia Completo.ydk"
+  "nuevos/Tragoedia Completo.ydk"
  ],
  "Trey": [
-  "trey.ydk"
+  "nuevos/trey.ydk"
  ],
  "Tristan": [
-  "tristan.ydk"
+  "nuevos/tristan.ydk"
  ],
  "Tyler Sisters": [
-  "tayler twins.ydk"
+  "nuevos/tayler twins.ydk"
  ],
  "Vector": [
-  "vector-1.ydk"
+  "nuevos/vector-1.ydk"
  ],
  "Viper": [
-  "viper.ydk"
+  "nuevos/viper.ydk"
  ],
  "Weebel": [
-  "weebel.ydk"
+  "nuevos/weebel.ydk"
  ],
  "Yami Marik (Manga)": [
-  "yami marik manga.ydk"
+  "nuevos/yami marik manga.ydk"
  ],
  "Yugo": [
-  "yugo.ydk"
+  "nuevos/yugo.ydk"
  ],
  "Yuma (Manga)": [
-  "Yuma M.ydk"
+  "nuevos/Yuma M.ydk"
  ],
  "Yusei (Manga)": [
-  "yusei manga.ydk"
+  "nuevos/yusei manga.ydk"
  ],
  "Yuto": [
-  "yuto.ydk"
+  "nuevos/yuto.ydk"
  ],
  "Yuya (Manga)": [
-  "yuya M.ydk"
+  "nuevos/yuya M.ydk"
  ],
  "Z-ARC": [
-  "ARC-V_Z-ARC.ydk"
+  "nuevos/ARC-V_Z-ARC.ydk"
  ],
  "Zigfried": [
-  "Zigfried Loy.ydk"
+  "nuevos/Zigfried Loy.ydk"
  ],
  "Zuzu": [
-  "Zuzu.ydk"
+  "nuevos/Zuzu.ydk"
  ]
 }

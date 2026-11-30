@@ -594,11 +594,17 @@ def corr_hits(d, entry, amap):
         t = datetime.strptime(str(entry.get("fecha", "")).strip(), "%Y-%m-%d %H:%M").replace(tzinfo=TZ).timestamp()
     except ValueError:
         return False
-    if not (t - 60 <= (d["ts"] or 0) < t + 120):
+    if not (t <= (d["ts"] or 0) < t + 60):  # justo ese minuto, como lo muestra la página
         return False
     names = list(entry.get("jugadores") or []) + ([entry["jugador"]] if entry.get("jugador") else [])
     players = {n.lower() for n in d["team0"] + d["team1"]}
-    return bool(names) and all(canon(n, amap).lower() in players for n in names)
+    if not names or not all(canon(n, amap).lower() in players for n in names):
+        return False
+    if entry.get("ganador"):  # si se indica, también tiene que coincidir quién ganó
+        w = d["corrected"] if d["corrected"] is not None else d["winner"]
+        if w not in (0, 1) or canon(entry["ganador"], amap).lower() not in {n.lower() for n in d["team" + str(w)]}:
+            return False
+    return True
 
 
 def apply_corrections(d, corr, amap):
