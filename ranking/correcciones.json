@@ -1,0 +1,10 @@
+{
+ "_ayuda": "Correcciones de 4RMAss a los duelos del ranking. 'anular': el duelo no cuenta. 'personajes': el personaje que usó un jugador en ese duelo (cuando su deck aún no está registrado). Cada duelo se reconoce por 'fecha' (la fecha y hora que muestra la página, hora de Lima, AAAA-MM-DD HH:MM) y los jugadores.",
+ "anular": [
+  {"fecha": "2026-11-28 16:42", "jugadores": ["Kiiro:546L", "4RMAss"], "motivo": "A Kiiro se le desconectó el juego; 4RMAss se rindió para no esperar a que acabara el tiempo"}
+ ],
+ "personajes": [
+  {"fecha": "2026-11-28 15:58", "jugador": "Kiiro:546L", "personaje": "Crowler"},
+  {"fecha": "2026-11-28 16:07", "jugador": "Kiiro:546L", "personaje": "Crowler"}
+ ]
+}

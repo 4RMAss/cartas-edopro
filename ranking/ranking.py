@@ -53,6 +53,7 @@ CARDS = os.path.join(DATA_DIR, "cartas.json")
 IMGS = os.path.join(DATA_DIR, "personajes_img.json")
 CREADOR = os.path.join(DATA_DIR, "creador.html")  # creador de cartas manga (abierto con el enlace)
 ARTE = os.path.join(DATA_DIR, "personajes_arte.json")  # imágenes grandes para el cartel VS (opcional)
+CORR = os.path.join(DATA_DIR, "correcciones.json")  # duelos anulados y personajes puestos a mano por 4RMAss
 # las demás direcciones salen de la de personajes.json (misma carpeta "ranking" del repositorio)
 URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes.json") else ""
 SELF_PATH = os.path.abspath(__file__)
@@ -288,7 +289,7 @@ def updater():
         if URL_BASE:
             files += [(URL_BASE + "tiers.json", TIERS), (URL_BASE + "torneos.json", TOURN),
                       (URL_BASE + "nerfeos.json", NERFS), (URL_BASE + "salon_fama.json", SALON),
-                      (URL_BASE + "jugadores.json", ALIASES)]
+                      (URL_BASE + "jugadores.json", ALIASES), (URL_BASE + "correcciones.json", CORR)]
         if URL_BASE:
             try:  # la lista de nombres de cartas es grande: se baja como mucho una vez al día
                 if not os.path.exists(CARDS) or time.time() - os.path.getmtime(CARDS) > 86400:
@@ -556,6 +557,7 @@ def load_duels(limit=None):
         rooms = [dict(t) for t in con.execute("select * from rooms where best_of>1 order by first_seen")]
     out = []
     amap = alias_map()
+    corr = load_json(CORR, {})
     for r in rows:
         d = dict(r)
         raw = {n.strip().lower() for n in json.loads(d["team0"]) + json.loads(d["team1"])}
@@ -567,6 +569,7 @@ def load_duels(limit=None):
         decks = [json.loads(d.get("decks0") or "[]"), json.loads(d.get("decks1") or "[]")]
         d["chars"] = [[CHAR.detect(decks[t][i]) if i < len(decks[t]) else (None, 0)
                        for i in range(len(d["team" + str(t)]))] for t in (0, 1)]
+        apply_corrections(d, corr, amap)
         d["decks"] = decks
         d["nerf"] = [[NERF.check(d["chars"][t][i][0], decks[t][i] if i < len(decks[t]) else [])
                       for i in range(len(d["team" + str(t)]))] for t in (0, 1)]
@@ -580,6 +583,40 @@ def load_duels(limit=None):
         out.append(d)
     assign_matches(out, rooms)
     return out
+
+
+def corr_hits(d, entry, amap):
+    """¿La corrección de correcciones.json habla de este duelo? Por su archivo, o por la fecha y hora que
+    muestra la página («2026-11-28 16:42», hora de Lima) y los jugadores."""
+    if entry.get("archivo"):
+        return entry["archivo"] == d["file"]
+    try:
+        t = datetime.strptime(str(entry.get("fecha", "")).strip(), "%Y-%m-%d %H:%M").replace(tzinfo=TZ).timestamp()
+    except ValueError:
+        return False
+    if not (t - 60 <= (d["ts"] or 0) < t + 120):
+        return False
+    names = list(entry.get("jugadores") or []) + ([entry["jugador"]] if entry.get("jugador") else [])
+    players = {n.lower() for n in d["team0"] + d["team1"]}
+    return bool(names) and all(canon(n, amap).lower() in players for n in names)
+
+
+def apply_corrections(d, corr, amap):
+    """Duelos anulados y personajes puestos a mano en correcciones.json (se actualiza solo desde GitHub)."""
+    try:
+        for entry in corr.get("anular") or []:
+            if corr_hits(d, entry, amap):
+                d["annulled"] = 1
+        for entry in corr.get("personajes") or []:
+            if not entry.get("personaje") or not entry.get("jugador") or not corr_hits(d, entry, amap):
+                continue
+            who = canon(entry["jugador"], amap).lower()
+            for t in (0, 1):
+                for i, n in enumerate(d["team" + str(t)]):
+                    if n.lower() == who and i < len(d["chars"][t]):
+                        d["chars"][t][i] = (str(entry["personaje"]), 100)
+    except Exception as exc:
+        print("correcciones.json mal escrito:", exc, flush=True)
 
 
 def assign_matches(duels, rooms):
