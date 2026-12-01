@@ -1,43 +1,49 @@
 --Probability Change (Manga)
 --Script: 4RMAss · Anime Server by 4RMAss
 local s,id=GetID()
+--It is activated only after seeing the result: when a die is rolled (or a coin is tossed), the players who have
+--this card Set (since before this turn) are asked whether to activate it; then that result is negated and redone.
+--(The effects of a face-down card do not work, so the check is a Duel effect shared by every copy.)
 function s.initial_effect(c)
-	local e1=Effect.CreateEffect(c)
-	e1:SetType(EFFECT_TYPE_ACTIVATE)
-	e1:SetCode(EVENT_CHAINING)
-	e1:SetProperty(EFFECT_FLAG_DAMAGE_STEP+EFFECT_FLAG_DAMAGE_CAL)
-	e1:SetCondition(s.condition)
-	e1:SetOperation(s.activate)
-	c:RegisterEffect(e1)
+	aux.GlobalCheck(s,function()
+		local ge1=Effect.CreateEffect(c)
+		ge1:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_CONTINUOUS)
+		ge1:SetCode(EVENT_TOSS_DICE_NEGATE)
+		ge1:SetCondition(s.gcon)
+		ge1:SetOperation(s.diceop)
+		Duel.RegisterEffect(ge1,0)
+		local ge2=ge1:Clone()
+		ge2:SetCode(EVENT_TOSS_COIN_NEGATE)
+		ge2:SetOperation(s.coinop)
+		Duel.RegisterEffect(ge2,0)
+	end)
 end
---cards that toss coins / roll dice are marked by their scripts (toss_coin / roll_dice) or by their category
-function s.condition(e,tp,eg,ep,ev,re,r,rp)
-	local rc=re:GetHandler()
-	return re:IsHasCategory(CATEGORY_COIN|CATEGORY_DICE) or (rc and (rc.toss_coin or rc.roll_dice))
+--while a "Probability Change" is redoing a result, the new result does not ask again
+s.busy=false
+function s.pcfilter(c)
+	return c:IsOriginalCode(id) and c:IsFacedown() and not c:IsStatus(STATUS_SET_TURN)
 end
-function s.activate(e,tp,eg,ep,ev,re,r,rp)
-	local c=e:GetHandler()
-	local e1=Effect.CreateEffect(c)
-	e1:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_CONTINUOUS)
-	e1:SetCode(EVENT_TOSS_DICE_NEGATE)
-	--only once: the new roll must not call this effect again (like "Dice Re-Roll")
-	e1:SetCondition(function(e) return e:GetLabel()==0 end)
-	e1:SetOperation(s.diceop)
-	e1:SetReset(RESET_CHAIN)
-	Duel.RegisterEffect(e1,tp)
-	local e2=e1:Clone()
-	e2:SetCode(EVENT_TOSS_COIN_NEGATE)
-	e2:SetOperation(s.coinop)
-	Duel.RegisterEffect(e2,tp)
+function s.gcon(e,tp,eg,ep,ev,re,r,rp)
+	return not s.busy and Duel.IsExistingMatchingCard(s.pcfilter,0,LOCATION_SZONE,LOCATION_SZONE,1,nil)
 end
---The roll already happened (its animation was shown): negate it and roll again, showing the new roll.
---The new result is never the same as the negated one.
+--Ask the turn player first, then the other one; returns the card that was activated
+function s.use()
+	local first=Duel.GetTurnPlayer()
+	for _,p in ipairs({first,1-first}) do
+		local pc=Duel.GetMatchingGroup(s.pcfilter,p,LOCATION_SZONE,0,nil):GetFirst()
+		if pc and Duel.SelectEffectYesNo(p,pc,aux.Stringid(id,0)) then
+			Duel.ChangePosition(pc,POS_FACEUP)
+			Duel.Hint(HINT_CARD,0,id)
+			return pc,p
+		end
+	end
+end
+--The negated result was already shown; the new one is shown too and is never the same as the negated one
 function s.diceop(e,tp,eg,ep,ev,re,r,rp)
-	if e:GetLabel()~=0 then return end
-	e:SetLabel(1)
-	Duel.Hint(HINT_CARD,0,id)
+	local pc,p=s.use()
+	if not pc then return end
 	local old={Duel.GetDiceResult()}
-	local ch=Effect.CreateEffect(e:GetHandler())
+	local ch=Effect.CreateEffect(pc)
 	ch:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_CONTINUOUS)
 	ch:SetCode(EFFECT_TOSS_DICE_CHOOSE)
 	ch:SetOperation(function(ce)
@@ -50,15 +56,17 @@ function s.diceop(e,tp,eg,ep,ev,re,r,rp)
 		Duel.SetDiceResult(table.unpack(res))
 		ce:Reset()
 	end)
-	Duel.RegisterEffect(ch,tp)
+	Duel.RegisterEffect(ch,p)
+	s.busy=true
 	Duel.TossDice(ep,ev&0xff,ev>>16)
+	s.busy=false
+	Duel.SendtoGrave(pc,REASON_RULE)
 end
 function s.coinop(e,tp,eg,ep,ev,re,r,rp)
-	if e:GetLabel()~=0 then return end
-	e:SetLabel(1)
-	Duel.Hint(HINT_CARD,0,id)
+	local pc,p=s.use()
+	if not pc then return end
 	local old={Duel.GetCoinResult()}
-	local ch=Effect.CreateEffect(e:GetHandler())
+	local ch=Effect.CreateEffect(pc)
 	ch:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_CONTINUOUS)
 	ch:SetCode(EFFECT_TOSS_COIN_CHOOSE)
 	ch:SetOperation(function(ce)
@@ -67,6 +75,9 @@ function s.coinop(e,tp,eg,ep,ev,re,r,rp)
 		Duel.SetCoinResult(table.unpack(res))
 		ce:Reset()
 	end)
-	Duel.RegisterEffect(ch,tp)
+	Duel.RegisterEffect(ch,p)
+	s.busy=true
 	Duel.TossCoin(ep,ev)
+	s.busy=false
+	Duel.SendtoGrave(pc,REASON_RULE)
 end
