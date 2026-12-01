@@ -59,7 +59,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.12"
+VERSION = "3.13"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "90"))
 MIN_PCT = int(os.environ.get("RANKING_MIN_PCT", "40"))  # parecido mínimo para asignar personaje
@@ -1997,7 +1997,7 @@ def render_public(params):
     hp, hc = head_to_head(duels)
     period_duels = [d for d in duels if not d["annulled"] and not d["self"]
                     and (a is None or d["ts"] >= a) and (b is None or d["ts"] < b)]
-    duel_html = ("".join(f'<div class="duel">{duel_line(d, key)}</div>' for d in period_duels[:20])
+    duel_html = ("".join(f'<div class="duel">{duel_line(d, key)}</div>' for d in period_duels)
                  or '<p class="sub">—</p>')
     extra_html = upsets_html(period_duels, key) + achievements_html(players, ach)
     stats_html = tierlist_html(chars) + cards_html(period_duels)
@@ -2035,10 +2035,11 @@ parecido (desde un {MIN_PCT}% de parecido).</p>{chars_table(chars)}
 <h2>Temporadas</h2>
 <p class="sub">El campeón de cada temporada y de cada semestre es quien termina con más puntos.</p>
 {seasons_html(duels)}
-<h2>Últimos duelos</h2>
-<p class="sub">⬇ Repetición: descarga el duelo para verlo en EDOPro (se guardan {KEEP_DAYS} días). En los matches
-hay un solo botón con todas sus repeticiones (un .zip), y aparece recién cuando el match termina.
-⚠ Nerfeo: el deck usó cartas nerfeadas para ese personaje; 4RMAss decide si lo anula.</p>{duel_html}
+<h2>🎬 Duelos y repeticiones</h2>
+<details class="tours"><summary>Ver los {len(period_duels)} duelos con sus repeticiones · {html.escape(period_label(key))}</summary>
+<p class="sub">Del más reciente al primero. ⬇ Repetición: descarga el duelo para verlo en EDOPro (se guardan {KEEP_DAYS} días).
+En los matches hay un solo botón con todas sus repeticiones (un .zip), y aparece recién cuando el match termina.
+⚠ Nerfeo: el deck usó cartas nerfeadas para ese personaje; 4RMAss decide si lo anula.</p>{duel_html}</details>
 <footer>Se cuenta por el nombre que usas en EDOPro. 4RMAss revisa y corrige los resultados. · v{VERSION}</footer>"""
     return page(body)
 
