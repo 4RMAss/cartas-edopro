@@ -42,7 +42,13 @@ end
 function s.activate(e,tp,eg,ep,ev,re,r,rp)
 	local c=e:GetHandler()
 	if not c:IsRelateToEffect(e) then return end
-	local op=Duel.SelectOption(1-tp,aux.Stringid(id,0),aux.Stringid(id,1))
+	--Your opponent picks a box without knowing what is inside: the game decides at random which box has which effect
+	local box=Duel.SelectOption(1-tp,aux.Stringid(id,2),aux.Stringid(id,3))
+	local lpbox=Duel.GetRandomNumber(0,1)
+	local op=(box==lpbox) and 0 or 1
+	Duel.Hint(HINT_OPSELECTED,tp,aux.Stringid(id,2+box))
+	Duel.Hint(HINT_OPSELECTED,tp,aux.Stringid(id,op))
+	Duel.Hint(HINT_OPSELECTED,1-tp,aux.Stringid(id,op))
 	local gain=(op==0) and 1-tp or tp
 	c:RegisterFlagEffect(id,RESET_EVENT|RESETS_STANDARD,0,1,gain)
 	--the player without Graveyard cannot send cards from the Deck to the Graveyard either (milling does nothing)
