@@ -16,16 +16,16 @@ function s.initial_effect(c)
 	e1:SetTarget(s.sptg)
 	e1:SetOperation(s.spop)
 	c:RegisterEffect(e1)
-	--Transfer attacks on this card to a "Blackwing" monster you control (as the official card changes the attack target)
+	--Transfer attacks on this card to the "Blackwing" monsters on your field:
+	--while you control another face-up "Blackwing" monster, your opponent's monsters cannot attack this card
+	--(their attacks have to go to your "Blackwing" monsters)
 	local e2=Effect.CreateEffect(c)
-	e2:SetDescription(aux.Stringid(id,1))
-	e2:SetType(EFFECT_TYPE_SINGLE+EFFECT_TYPE_TRIGGER_F)
-	e2:SetProperty(EFFECT_FLAG_CARD_TARGET)
-	e2:SetCode(EVENT_BE_BATTLE_TARGET)
+	e2:SetType(EFFECT_TYPE_SINGLE)
+	e2:SetProperty(EFFECT_FLAG_SINGLE_RANGE)
 	e2:SetRange(LOCATION_MZONE)
+	e2:SetCode(EFFECT_CANNOT_BE_BATTLE_TARGET)
 	e2:SetCondition(s.cbcon)
-	e2:SetTarget(s.cbtg)
-	e2:SetOperation(s.cbop)
+	e2:SetValue(aux.imval1)
 	c:RegisterEffect(e2)
 end
 s.listed_series={SET_BLACKWING}
@@ -44,22 +44,9 @@ function s.spop(e,tp,eg,ep,ev,re,r,rp)
 	local tc=Duel.GetFirstTarget()
 	if tc:IsRelateToEffect(e) then Duel.SpecialSummon(tc,0,tp,tp,false,false,POS_FACEUP) end
 end
-function s.cbcon(e,tp,eg,ep,ev,re,r,rp)
-	return r~=REASON_REPLACE
+function s.cbfilter(c)
+	return c:IsFaceup() and c:IsSetCard(SET_BLACKWING)
 end
-function s.cbfilter(c,at)
-	return c:IsFaceup() and c:IsSetCard(SET_BLACKWING) and at:IsContains(c)
-end
-function s.cbtg(e,tp,eg,ep,ev,re,r,rp,chk,chkc)
-	local at=Duel.GetAttacker():GetAttackableTarget()
-	if chkc then return chkc:IsLocation(LOCATION_MZONE) and chkc:IsControler(tp) and s.cbfilter(chkc,at) end
-	if chk==0 then return Duel.IsExistingTarget(s.cbfilter,tp,LOCATION_MZONE,0,1,e:GetHandler(),at) end
-	Duel.Hint(HINT_SELECTMSG,tp,HINTMSG_TARGET)
-	Duel.SelectTarget(tp,s.cbfilter,tp,LOCATION_MZONE,0,1,1,e:GetHandler(),at)
-end
-function s.cbop(e,tp,eg,ep,ev,re,r,rp)
-	local tc=Duel.GetFirstTarget()
-	if tc and tc:IsRelateToEffect(e) and not Duel.GetAttacker():IsImmuneToEffect(e) then
-		Duel.ChangeAttackTarget(tc)
-	end
+function s.cbcon(e)
+	return Duel.IsExistingMatchingCard(s.cbfilter,e:GetHandlerPlayer(),LOCATION_MZONE,0,1,e:GetHandler())
 end

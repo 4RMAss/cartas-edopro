@@ -36,6 +36,10 @@ function s.condition(e,tp,eg,ep,ev,re,r,rp)
 	if re:IsHasCategory(CATEGORY_ATKCHANGE|CATEGORY_DEFCHANGE) then
 		return not g or g:IsExists(s.myface,1,nil,tp)
 	end
+	--Equip Cards of the opponent that are equipped to a monster you control (their ATK/DEF change comes with the equip)
+	if re:IsHasCategory(CATEGORY_EQUIP) then
+		return g~=nil and g:IsExists(s.myface,1,nil,tp)
+	end
 	--Many scripts don't declare that they change ATK/DEF (e.g. "Dark Jeroid"): an effect without categories
 	--that targets a face-up monster you control also counts
 	return re:GetCategory()==0 and g~=nil and g:IsExists(s.myface,1,nil,tp)
@@ -45,7 +49,7 @@ function s.target(e,tp,eg,ep,ev,re,r,rp,chk)
 	Duel.SetPossibleOperationInfo(0,CATEGORY_RECOVER,nil,0,tp,0)
 end
 --How much the ATK/DEF of a monster you control would change with this effect (nil = unknown)
-function s.amount(tc,ef,tp)
+function s.amount(tc,ef,tp,ba,bd)
 	local code=ef:GetCode()
 	if code==EFFECT_SWAP_AD or code==EFFECT_SWAP_BASE_AD then return 2*math.abs(tc:GetAttack()-tc:GetDefense()) end
 	local k=KIND[code]
@@ -57,7 +61,8 @@ function s.amount(tc,ef,tp)
 		v=res
 	end
 	if type(v)~='number' then return nil end
-	local cur=k[2] and tc:GetAttack() or tc:GetDefense()
+	--ba/bd: the ATK/DEF it had before the opponent's effect (if known)
+	local cur=k[2] and (ba or tc:GetAttack()) or (bd or tc:GetDefense())
 	if k[1]==1 then return v<0 and math.min(-v,cur) or v end
 	if k[1]==2 then return math.abs(v-cur) end
 	return math.abs(v-(k[2] and tc:GetBaseAttack() or tc:GetBaseDefense()))
@@ -100,10 +105,13 @@ function s.activate(e,tp,eg,ep,ev,re,r,rp)
 		unpatch()
 		for tc,v in pairs(st.snap) do
 			if s.myface(tc,tp) then
-				local a0,d0,found=tc:GetAttack(),tc:GetDefense(),false
+				local a0,d0,found,known=tc:GetAttack(),tc:GetDefense(),false,0
 				for ef in pairs(s.stateffs(tc)) do
 					if not v[3][ef] and ef:GetOwnerPlayer()==1-tp then
 						found=true
+						--the amount it changes (e.g. the ATK an Equip Card gives), when it can be read
+						local d=s.amount(tc,ef,tp,v[1],v[2])
+						if d then known=known+d end
 						if ef:IsHasType(EFFECT_TYPE_SINGLE) then
 							ef:Reset()
 						else
@@ -117,7 +125,10 @@ function s.activate(e,tp,eg,ep,ev,re,r,rp)
 						end
 					end
 				end
-				if found then st.gain=st.gain+math.abs(a0-tc:GetAttack())+math.abs(d0-tc:GetDefense()) end
+				if found then
+					local diff=math.abs(a0-tc:GetAttack())+math.abs(d0-tc:GetDefense())
+					st.gain=st.gain+math.max(diff,known)
+				end
 			end
 		end
 		if st.gain>0 then
