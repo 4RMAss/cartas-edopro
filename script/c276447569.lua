@@ -147,7 +147,7 @@ function s.spop(e,tp,eg,ep,ev,re,r,rp)
 			e1:SetType(EFFECT_TYPE_SINGLE)
 			e1:SetCode(EFFECT_SET_CONTROL)
 			e1:SetValue(tp)
-			e1:SetReset(RESET_EVENT|RESETS_STANDARD|RESET_CHAIN)
+			e1:SetReset(RESET_EVENT|RESETS_STANDARD)
 			tc:RegisterEffect(e1)
 		end
 	end
