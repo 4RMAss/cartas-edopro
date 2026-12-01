@@ -24,6 +24,7 @@ import lzma
 import math
 import os
 import re
+import shutil
 import sqlite3
 import struct
 import sys
@@ -59,9 +60,12 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.13"
+VERSION = "3.14"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
-KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "90"))
+KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
+# Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
+# (antes de que se llene: con el disco lleno el servidor dejaría de funcionar)
+MIN_FREE_GB = float(os.environ.get("RANKING_MIN_FREE_GB", "2"))
 MIN_PCT = int(os.environ.get("RANKING_MIN_PCT", "40"))  # parecido mínimo para asignar personaje
 TITLE = "Anime Server by 4RMAss"
 # Lista de salas de Multirole (con sus notas): las salas cuyas notas dicen «prueba» no cuentan
@@ -476,6 +480,47 @@ def scan_once():
                     os.remove(path)
                 except OSError:
                     pass
+    free_space_cleanup(known)
+
+
+def free_space_cleanup(known):
+    """Las repeticiones se guardan siempre; solo si el disco se está llenando se borran las más antiguas
+    (los resultados se quedan en la base de datos)."""
+    if MIN_FREE_GB <= 0:
+        return
+    try:
+        free = shutil.disk_usage(REPLAYS).free
+    except OSError:
+        return
+    limit = MIN_FREE_GB * 1024 ** 3
+    if free >= limit:
+        return
+    old = []
+    for fn in os.listdir(REPLAYS):
+        if fn.endswith(".yrpX") and fn in known:
+            path = os.path.join(REPLAYS, fn)
+            try:
+                old.append((os.path.getmtime(path), os.path.getsize(path), path))
+            except OSError:
+                pass
+    target, removed = limit + 1024 ** 3, 0  # deja 1 GB más de margen
+    for _mtime, size, path in sorted(old):
+        if free >= target:
+            break
+        try:
+            os.remove(path)
+            free += size
+            removed += 1
+        except OSError:
+            pass
+    if removed:
+        print(f"Disco casi lleno: se borraron las {removed} repeticiones más antiguas", flush=True)
+
+
+def keep_text():
+    if KEEP_DAYS > 0:
+        return f"se guardan {KEEP_DAYS} días"
+    return "se guardan siempre; solo si el disco del servidor se llena se borran las más antiguas"
 
 
 def scanner():
@@ -2037,7 +2082,7 @@ parecido (desde un {MIN_PCT}% de parecido).</p>{chars_table(chars)}
 {seasons_html(duels)}
 <h2>🎬 Duelos y repeticiones</h2>
 <details class="tours"><summary>Ver los {len(period_duels)} duelos con sus repeticiones · {html.escape(period_label(key))}</summary>
-<p class="sub">Del más reciente al primero. ⬇ Repetición: descarga el duelo para verlo en EDOPro (se guardan {KEEP_DAYS} días).
+<p class="sub">Del más reciente al primero. ⬇ Repetición: descarga el duelo para verlo en EDOPro ({keep_text()}).
 En los matches hay un solo botón con todas sus repeticiones (un .zip), y aparece recién cuando el match termina.
 ⚠ Nerfeo: el deck usó cartas nerfeadas para ese personaje; 4RMAss decide si lo anula.</p>{duel_html}</details>
 <footer>Se cuenta por el nombre que usas en EDOPro. 4RMAss revisa y corrige los resultados. · v{VERSION}</footer>"""
