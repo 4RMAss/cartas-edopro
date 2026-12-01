@@ -54,16 +54,28 @@ function s.initial_effect(c)
 	e6:SetOperation(s.recop)
 	c:RegisterEffect(e6)
 	--When this card leaves the field, the monsters in the ark go to the Graveyard
-	--(Summoning "Shinato, King of a Higher Plane (Anime)" is that monster's own effect)
 	local e7=Effect.CreateEffect(c)
 	e7:SetType(EFFECT_TYPE_SINGLE+EFFECT_TYPE_CONTINUOUS)
 	e7:SetCode(EVENT_LEAVE_FIELD)
 	e7:SetOperation(s.freeop)
 	c:RegisterEffect(e7)
+	--Destroyed: Special Summon "Shinato, King of a Higher Plane" from your hand or Deck
+	--(if this card banished at least as many monsters as its Level)
+	local e8=Effect.CreateEffect(c)
+	e8:SetDescription(aux.Stringid(id,2))
+	e8:SetCategory(CATEGORY_SPECIAL_SUMMON)
+	e8:SetType(EFFECT_TYPE_SINGLE+EFFECT_TYPE_TRIGGER_O)
+	e8:SetProperty(EFFECT_FLAG_DELAY)
+	e8:SetCode(EVENT_DESTROYED)
+	e8:SetCondition(function(e) return e:GetHandler():IsPreviousLocation(LOCATION_ONFIELD) end)
+	e8:SetTarget(s.shtg)
+	e8:SetOperation(s.shop)
+	c:RegisterEffect(e8)
 end
 s.listed_names={86327225}
---Monsters inside each ark
+--Monsters inside each ark, and how many monsters each ark banished with its effect
 s.groups={}
+s.banished={}
 s.busy=false
 function s.ark(c)
 	local g=s.groups[c]
@@ -149,11 +161,32 @@ function s.recop(e,tp,eg,ep,ev,re,r,rp)
 	if #g==0 then return end
 	local sg=g:Clone()
 	g:Clear()
-	--destroyed: they go to the Graveyard instead of returning to the ark
+	--the monsters destroyed by this effect are banished
+	local c=e:GetHandler()
 	s.busy=true
-	Duel.SendtoGrave(sg,REASON_EFFECT|REASON_DESTROY)
+	Duel.Remove(sg,POS_FACEUP,REASON_EFFECT|REASON_DESTROY)
 	s.busy=false
+	local ct=Duel.GetOperatedGroup():FilterCount(Card.IsLocation,nil,LOCATION_REMOVED)
+	s.banished[c]=(s.banished[c] or 0)+ct
 	Duel.Recover(tp,#sg*500,REASON_EFFECT)
+end
+function s.shfilter(c,e,tp,ct)
+	return c:IsCode(86327225) and c:IsLevelBelow(ct) and c:IsCanBeSpecialSummoned(e,0,tp,true,false)
+end
+function s.shtg(e,tp,eg,ep,ev,re,r,rp,chk)
+	local ct=s.banished[e:GetHandler()] or 0
+	if chk==0 then return Duel.GetLocationCount(tp,LOCATION_MZONE)>0
+		and Duel.IsExistingMatchingCard(s.shfilter,tp,LOCATION_HAND|LOCATION_DECK,0,1,nil,e,tp,ct) end
+	Duel.SetOperationInfo(0,CATEGORY_SPECIAL_SUMMON,nil,1,tp,LOCATION_HAND|LOCATION_DECK)
+end
+function s.shop(e,tp,eg,ep,ev,re,r,rp)
+	if Duel.GetLocationCount(tp,LOCATION_MZONE)<=0 then return end
+	local ct=s.banished[e:GetHandler()] or 0
+	Duel.Hint(HINT_SELECTMSG,tp,HINTMSG_SPSUMMON)
+	local tc=Duel.SelectMatchingCard(tp,s.shfilter,tp,LOCATION_HAND|LOCATION_DECK,0,1,1,nil,e,tp,ct):GetFirst()
+	if tc and Duel.SpecialSummon(tc,0,tp,tp,true,false,POS_FACEUP)>0 then
+		tc:CompleteProcedure()
+	end
 end
 function s.freeop(e,tp,eg,ep,ev,re,r,rp)
 	local g=s.ark(e:GetHandler())
