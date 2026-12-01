@@ -72,7 +72,7 @@ function s.initial_effect(c)
 	e8:SetOperation(s.shop)
 	c:RegisterEffect(e8)
 end
-s.listed_names={86327225}
+s.listed_names={276447297}
 --Monsters inside each ark, and how many monsters each ark banished with its effect
 s.groups={}
 s.banished={}
@@ -170,8 +170,9 @@ function s.recop(e,tp,eg,ep,ev,re,r,rp)
 	s.banished[c]=(s.banished[c] or 0)+ct
 	Duel.Recover(tp,#sg*500,REASON_EFFECT)
 end
+--only "Shinato, King of a Higher Plane (Anime)" (not the Ritual Monster)
 function s.shfilter(c,e,tp,ct)
-	return c:IsCode(86327225) and c:IsLevelBelow(ct) and c:IsCanBeSpecialSummoned(e,0,tp,true,false)
+	return c:IsOriginalCode(276447297) and c:IsLevelBelow(ct) and c:IsCanBeSpecialSummoned(e,0,tp,true,false)
 end
 function s.shtg(e,tp,eg,ep,ev,re,r,rp,chk)
 	local ct=s.banished[e:GetHandler()] or 0
