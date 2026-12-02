@@ -167,7 +167,7 @@ footer{margin-top:28px;color:var(--muted);font-size:.76rem;border-top:1px solid 
           </div>
         </div>
         <ul id="results" class="results" aria-label="Resultados"></ul>
-        <p id="searchNote" class="note">Escribe al menos 3 letras. Al elegir una carta se rellenan nombre, nivel, atributo, ATK, DEF y la ilustración.</p>
+        <p id="searchNote" class="note">Escribe al menos 3 letras. Busca entre tus cartas, las cartas anime/manga del juego base (EDOPro) y las oficiales (YGOPRODeck). Al elegir una carta se rellenan nombre, nivel, atributo, ATK, DEF y la ilustración (las del juego base no traen ilustración).</p>
       </section>
 
       <!-- 2 · Datos -->
@@ -1526,10 +1526,10 @@ function loadSql() {
   });
   return sqlP;
 }
-function rowsFromCdb(SQL, buf) {
+function rowsFromCdb(SQL, buf, where) {
   const db = new SQL.Database(new Uint8Array(buf));
   try {
-    const r = db.exec('select d.id,t.name,d.type,d.atk,d.def,d.level,d.attribute,t.desc,d.race from datas d join texts t on t.id=d.id order by d.id');
+    const r = db.exec('select d.id,t.name,d.type,d.atk,d.def,d.level,d.attribute,t.desc,d.race from datas d join texts t on t.id=d.id' + (where ? ' where ' + where : '') + ' order by d.id');
     const out = [];
     const RACES = ['Warrior','Spellcaster','Fairy','Fiend','Zombie','Machine','Aqua','Pyro','Rock','Winged Beast','Plant','Insect','Thunder','Dragon','Beast','Beast-Warrior','Dinosaur','Fish','Sea Serpent','Reptile','Psychic','Divine-Beast','Creator God','Wyrm','Cyberse','Illusion'];
     for (const [id, name, typ, atk, def0, lvl, attr, desc, rc] of (r[0] ? r[0].values : [])) {
@@ -1608,6 +1608,46 @@ showMine();
 setTimeout(() => syncCdb(false), 800);
 setInterval(() => { if (document.visibilityState === 'visible') syncCdb(false); }, 5 * 60 * 1000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - myMeta.checkedAt > 60 * 1000) syncCdb(false); });
+
+/* ---------- anime/manga cards of the base game (EDOPro: ProjectIgnis/BabelCDB · cards-unofficial.cdb) ---------- */
+// YGOPRODeck only has the official cards; these come from the database EDOPro itself uses, and are saved
+// in this browser for a day so the 2 MB file is not downloaded on every search.
+const BASE_CDB_URL = 'https://raw.githubusercontent.com/ProjectIgnis/BabelCDB/master/cards-unofficial.cdb';
+let BASE_CARDS = [], baseP = null;
+const toBaseCard = r => Object.assign(toMyCard(r), { mine: false, base: true });
+function baseDb() {
+  return new Promise((res, rej) => {
+    let r; try { r = indexedDB.open('mcm-basecdb', 1); } catch (e) { rej(e); return; }
+    r.onupgradeneeded = () => r.result.createObjectStore('cdb'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+}
+async function baseCache(v) {
+  const db = await baseDb();
+  return new Promise((res, rej) => {
+    const t = db.transaction('cdb', v ? 'readwrite' : 'readonly'), st = t.objectStore('cdb');
+    const q = v ? st.put(v, 'unofficial') : st.get('unofficial');
+    t.oncomplete = () => res(q.result); t.onerror = () => rej(t.error);
+  });
+}
+function loadBaseCards() {
+  if (!baseP) baseP = (async () => {
+    let saved = null;
+    try { saved = await baseCache(); } catch (e) {}
+    let buf = saved && saved.buf;
+    if (!buf || Date.now() - (saved.at || 0) > 24 * 3600 * 1000) {
+      try {
+        const r = await fetch(BASE_CDB_URL, { cache: 'no-store' });
+        if (r.ok) { buf = await r.arrayBuffer(); try { await baseCache({ buf, at: Date.now() }); } catch (e) {} }
+      } catch (e) {}
+    }
+    if (!buf) { baseP = null; return; }
+    // without Skills (they are not cards you can make)
+    BASE_CARDS = rowsFromCdb(await loadSql(), buf, '(d.type & 134217728)=0').map(toBaseCard);
+    if ($('q').value.trim().length >= 3) doSearch();
+  })().catch(() => { baseP = null; });
+  return baseP;
+}
+setTimeout(loadBaseCards, 1500);
 
 /* ---------- my scripts: name -> ID map from .lua files ---------- */
 const MAP_KEY = 'mcm-idmap-v1';
@@ -1843,6 +1883,9 @@ async function doSearch() {
   if (q.length < 3) { resultsEl.replaceChildren(); return; }
   const nq = norm(q);
   const mine = MY_CARDS.filter(c => norm(c.full).includes(nq) || c.id === q).slice(0, 10);
+  if (!BASE_CARDS.length) loadBaseCards();
+  const mineFull = new Set(mine.map(c => norm(c.full)));
+  const base = BASE_CARDS.filter(c => (norm(c.full).includes(nq) || c.id === q) && !mineFull.has(norm(c.full))).slice(0, 10);
   let list, fellBack = false;
   if (apiOK !== false) {
     try { list = await searchApi(q, lang); apiOK = true; }
@@ -1851,28 +1894,29 @@ async function doSearch() {
   if (apiOK === false) list = searchCatalog(q, lang);
   if (my !== seq) return;
   const mineKeys = new Set(mine.map(c => keyName(c.full)));
-  list = mine.concat(list.filter(c => !mineKeys.has(keyName(c.name))));
+  list = mine.concat(base, list.filter(c => !mineKeys.has(keyName(c.name))));
   setBadge();
   if (apiOK === false) {
     noteEl.className = 'note warn';
-    noteEl.textContent = (mine.length ? `${mine.length} de tus cartas arriba. ` : '') + 'No hay conexión con la API de YGOPRODeck desde este visor: además de tus cartas, se busca en un catálogo de 25 cartas clásicas. Abre el archivo HTML en tu navegador para buscar entre todas las cartas.';
+    noteEl.textContent = (mine.length ? `${mine.length} de tus cartas arriba. ` : '') + (base.length ? `${base.length} del juego base (anime/manga). ` : '') + 'No hay conexión con la API de YGOPRODeck desde este visor: además de tus cartas, se busca en un catálogo de 25 cartas clásicas. Abre el archivo HTML en tu navegador para buscar entre todas las cartas.';
   } else { noteEl.className = 'note'; noteEl.textContent = list.length ? `${list.length} resultado(s). Elige uno para rellenar la carta.` : 'Sin resultados para esa búsqueda.'; }
   renderResults(list);
 }
 function renderResults(list) {
-  resultsEl.replaceChildren(...list.slice(0, 15).map(c => {
+  resultsEl.replaceChildren(...list.slice(0, 25).map(c => {
     const li = document.createElement('li'), b = document.createElement('button'); b.type = 'button';
     const sw = document.createElement('i'); sw.className = 'sw'; sw.style.background = FRAMES[c.frame].sw;
     const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = c.name;
     const meta = document.createElement('span'); meta.className = 'meta';
-    meta.textContent = (c.mine ? c.id + ' · ' : '') + (isSpellTrap(c.frame) ? FRAMES[c.frame].label : `★${c.level} · ${API_ATTR[c.attribute] || c.attribute} · ${c.atk}/${c.def}`);
+    meta.textContent = (c.mine || c.base ? c.id + ' · ' : '') + (isSpellTrap(c.frame) ? FRAMES[c.frame].label : `★${c.level} · ${API_ATTR[c.attribute] || c.attribute} · ${c.atk}/${c.def}`);
     if (c.mine) { const tag = document.createElement('span'); tag.className = 'badge live'; tag.textContent = 'Mía'; nm.append(' ', tag); }
+    else if (c.base) { const tag = document.createElement('span'); tag.className = 'badge'; tag.textContent = 'Juego base'; nm.append(' ', tag); }
     b.append(sw, nm, meta); b.addEventListener('click', () => pick(c));
     li.append(b); return li;
   }));
 }
 function pick(c) {
-  const patch = { name: c.name, frame: c.frame, cardId: (c.mine ? c.id : lookupId(c.name) || c.id) || '', idAuto: true };
+  const patch = { name: c.name, frame: c.frame, cardId: (c.mine || c.base ? c.id : lookupId(c.name) || c.id) || '', idAuto: true };
   patch.srcText = c.desc || '';
   patch.desc = c.desc ? (state.mode === 'anime' ? c.desc : quickSummary(c.desc, state.maxLen)) : '';
   Object.assign(patch, { race: c.race || '', tuner: !!c.tuner, effTok: c.eff ?? c.frame !== 'normal', pend: !!c.pend, scale: String(c.scale ?? ''), pendDesc: c.pendDesc || '', linkMask: c.linkMask || 0 });
