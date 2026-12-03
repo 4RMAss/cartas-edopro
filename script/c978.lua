@@ -1,79 +1,55 @@
 --Script: 4RMAss · Anime Server by 4RMAss
---奇跡の銀河 (Modificado para ataque adicional en Main Phase 2)
-if not _FromCardsCompat then
-_FromCardsCompat=true
-local _oldFromCards=Group.FromCards
-Group.FromCards=function(...)
-	local t={}
-	for _,v in ipairs({...}) do if v then table.insert(t,v) end end
-	if #t==0 then return Group.CreateGroup() end
-	return _oldFromCards(table.unpack(t))
-end
-end
-function c978.initial_effect(c)
+--奇跡の銀河 / Miracle Galaxy (Anime)
+--The second Battle Phase happens in this same turn (the turn does not advance): 1 monster you control
+--declares 1 attack, a real battle (attack declaration, Damage Step and destruction by battle).
+local s,id=GetID()
+function s.initial_effect(c)
 	local e1=Effect.CreateEffect(c)
-	e1:SetDescription(aux.Stringid(23118924,0))
 	e1:SetType(EFFECT_TYPE_ACTIVATE)
 	e1:SetCode(EVENT_FREE_CHAIN)
-	e1:SetCondition(c978.condition)
-	e1:SetOperation(c978.operation)
+	e1:SetCondition(s.condition)
+	e1:SetTarget(s.target)
+	e1:SetOperation(s.operation)
 	c:RegisterEffect(e1)
+	--remember whether each player took battle damage this turn
+	aux.GlobalCheck(s,function()
+		local ge1=Effect.CreateEffect(c)
+		ge1:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_CONTINUOUS)
+		ge1:SetCode(EVENT_BATTLE_DAMAGE)
+		ge1:SetOperation(function(e,tp,eg,ep) Duel.RegisterFlagEffect(ep,id,RESET_PHASE|PHASE_END,0,1) end)
+		Duel.RegisterEffect(ge1,0)
+	end)
 end
-
---Solo se puede activar en Main Phase 2
-function c978.condition(e,tp,eg,ep,ev,re,r,rp)
-	return Duel.GetTurnPlayer()==tp and Duel.GetCurrentPhase()==PHASE_MAIN2
+--During your Main Phase 2, if you took no battle damage during this turn's Battle Phase
+function s.condition(e,tp,eg,ep,ev,re,r,rp)
+	return Duel.IsTurnPlayer(tp) and Duel.IsPhase(PHASE_MAIN2) and Duel.GetFlagEffect(tp,id)==0
 end
-
-function c978.operation(e,tp,eg,ep,ev,re,r,rp)
-	local c=e:GetHandler()
-	
-	--Permitir ataque adicional inmediatamente
-	if Duel.IsExistingMatchingCard(c978.filter,tp,LOCATION_MZONE,0,1,nil) then
-		Duel.Hint(HINT_SELECTMSG,tp,HINTMSG_ATTACK)
-		local g=Duel.SelectMatchingCard(tp,c978.filter,tp,LOCATION_MZONE,0,1,1,nil)
-		local tc=g:GetFirst()
-		
-		if tc then
-			c978.performattack(tc,tp)
-		end
+function s.filter(c)
+	return c:IsFaceup() and c:CanAttack()
+end
+function s.target(e,tp,eg,ep,ev,re,r,rp,chk)
+	if chk==0 then return Duel.IsExistingMatchingCard(s.filter,tp,LOCATION_MZONE,0,1,nil) end
+end
+--only 1 monster you control can attack during that Battle Phase
+function s.operation(e,tp,eg,ep,ev,re,r,rp)
+	Duel.Hint(HINT_SELECTMSG,tp,HINTMSG_ATTACK)
+	local tc=Duel.SelectMatchingCard(tp,s.filter,tp,LOCATION_MZONE,0,1,1,nil):GetFirst()
+	if not tc then return end
+	--it may have attacked already in the first Battle Phase
+	local e1=Effect.CreateEffect(e:GetHandler())
+	e1:SetType(EFFECT_TYPE_SINGLE)
+	e1:SetCode(EFFECT_EXTRA_ATTACK)
+	e1:SetProperty(EFFECT_FLAG_CANNOT_DISABLE+EFFECT_FLAG_IGNORE_IMMUNE)
+	e1:SetValue(99)
+	e1:SetReset(RESET_EVENT|RESETS_STANDARD|RESET_PHASE|PHASE_END)
+	tc:RegisterEffect(e1,true)
+	local g,direct=tc:GetAttackableTarget()
+	local bc=nil
+	if #g>0 and not (direct and Duel.SelectYesNo(tp,31)) then
+		Duel.Hint(HINT_SELECTMSG,tp,HINTMSG_ATTACKTARGET)
+		bc=g:Select(tp,1,1,nil):GetFirst()
+	elseif #g==0 and not direct then
+		return
 	end
-end
-
---Filtro: cualquier monstruo boca arriba
-function c978.filter(c)
-	return c:IsFaceup() and c:IsType(TYPE_MONSTER)
-end
-
---Realizar el ataque
-function c978.performattack(tc,tp)
-	local og=Duel.GetMatchingGroup(Card.IsFaceup,tp,0,LOCATION_MZONE,nil)
-	
-	--Si el rival tiene monstruos
-	if #og>0 then
-		Duel.Hint(HINT_SELECTMSG,tp,HINTMSG_ATTACK)
-		local tg=og:Select(tp,1,1,nil)
-		local bc=tg:GetFirst()
-		
-		if bc then
-			local atk1=tc:GetAttack()
-			local atk2=bc:GetAttack()
-			
-			--Calcular daño de batalla
-			Duel.CalculateDamage(tc,bc)
-			
-			--Destrucción por batalla manual
-			if atk1>atk2 then
-				Duel.Destroy(bc,REASON_BATTLE)
-			elseif atk2>atk1 then
-				Duel.Destroy(tc,REASON_BATTLE)
-			else
-				--Si tienen el mismo ATK, ambos son destruidos
-				Duel.Destroy(Group.FromCards(tc,bc),REASON_BATTLE)
-			end
-		end
-	else
-		--Ataque directo al jugador rival
-		Duel.CalculateDamage(tc,nil)
-	end
+	Duel.ForceAttack(tc,bc)
 end

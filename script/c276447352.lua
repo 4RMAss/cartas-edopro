@@ -1,8 +1,10 @@
 --Surprise Attack from Beyond (Anime)
 --Script: 4RMAss · Anime Server by 4RMAss
 local s,id=GetID()
---Basado en el script del ID 319 (Surprise Attack From Beyond): en la End Phase, 1 monstruo invocado este turno
---hace un ataque sorpresa (sirve también para The Winged Dragon of Ra revivido y cualquier Bestia Divina)
+--The second Battle Phase happens in this same turn (the turn does not advance): you choose 1 monster that was
+--Normal or Special Summoned this turn and it declares an attack (a real battle: Damage Step and destruction by battle).
+--At the end of each battle you can attack with another of those monsters. Each one can attack once.
+--It also works with a revived "The Winged Dragon of Ra" or any Divine-Beast (they attack before the End Phase).
 function s.initial_effect(c)
 	local e1=Effect.CreateEffect(c)
 	e1:SetType(EFFECT_TYPE_ACTIVATE)
@@ -11,58 +13,53 @@ function s.initial_effect(c)
 	e1:SetOperation(s.operation)
 	c:RegisterEffect(e1)
 end
---Solo Main Phase 2
 function s.condition(e,tp,eg,ep,ev,re,r,rp)
-	return Duel.GetCurrentPhase()==PHASE_MAIN2
+	return Duel.IsTurnPlayer(tp) and Duel.IsPhase(PHASE_MAIN2)
+end
+--monsters Normal or Special Summoned this turn that have not attacked yet in this Battle Phase
+function s.atkfilter(c)
+	return c:IsFaceup() and (c:IsStatus(STATUS_SUMMON_TURN) or c:IsStatus(STATUS_SPSUMMON_TURN))
+		and c:CanAttack() and c:GetFlagEffect(id)==0
 end
 function s.operation(e,tp,eg,ep,ev,re,r,rp)
 	local c=e:GetHandler()
-	--End Phase attack (al empezar la End Phase, antes de que los monstruos revividos vuelvan al Cementerio)
+	--after each battle of this Battle Phase: attack with another monster?
 	local e1=Effect.CreateEffect(c)
 	e1:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_CONTINUOUS)
-	e1:SetCode(EVENT_PHASE_START+PHASE_END)
-	e1:SetCountLimit(1)
-	e1:SetOperation(s.atkop)
+	e1:SetCode(EVENT_PHASE+PHASE_BATTLE)
+	e1:SetOperation(s.nextop)
 	e1:SetReset(RESET_PHASE|PHASE_END)
 	Duel.RegisterEffect(e1,tp)
+	if not s.attack(c,tp) then e1:Reset() end
 end
---Monstruos invocados este turno
-function s.filter(c)
-	return c:IsFaceup() and c:IsType(TYPE_MONSTER) and
-	(c:IsStatus(STATUS_SUMMON_TURN) or c:IsStatus(STATUS_SPSUMMON_TURN))
-end
-function s.atkop(e,tp,eg,ep,ev,re,r,rp)
-	if not Duel.IsExistingMatchingCard(s.filter,tp,LOCATION_MZONE,0,1,nil) then return end
-	Duel.Hint(HINT_CARD,0,id)
-	Duel.Hint(HINT_SELECTMSG,tp,HINTMSG_ATTACK)
-	local g=Duel.SelectMatchingCard(tp,s.filter,tp,LOCATION_MZONE,0,1,1,nil)
-	local tc=g:GetFirst()
-	if not tc then return end
-	local og=Duel.GetMatchingGroup(Card.IsFaceup,tp,0,LOCATION_MZONE,nil)
-	--Si el rival tiene monstruos
-	if #og>0 then
-		Duel.Hint(HINT_SELECTMSG,tp,HINTMSG_ATTACKTARGET)
-		local tg=og:Select(tp,1,1,nil)
-		local bc=tg:GetFirst()
-		if not bc then return end
-		local atk1=tc:GetAttack()
-		local def=bc:IsDefensePos()
-		local val2=def and bc:GetDefense() or bc:GetAttack()
-		Duel.CalculateDamage(tc,bc)
-		--Destrucción por batalla manual (contra un monstruo en Defensa se compara con su DEF)
-		local dg=Group.CreateGroup()
-		if atk1>val2 then
-			dg:AddCard(bc)
-		elseif atk1<val2 then
-			if not def then dg:AddCard(tc) end
-		elseif not def then
-			dg:AddCard(tc)
-			dg:AddCard(bc)
-		end
-		dg=dg:Filter(Card.IsLocation,nil,LOCATION_MZONE)
-		if #dg>0 then Duel.Destroy(dg,REASON_BATTLE) end
-	else
-		--Ataque directo
-		Duel.CalculateDamage(tc,nil)
+function s.nextop(e,tp,eg,ep,ev,re,r,rp)
+	if not Duel.IsExistingMatchingCard(s.atkfilter,tp,LOCATION_MZONE,0,1,nil)
+		or not Duel.SelectYesNo(tp,aux.Stringid(id,0)) or not s.attack(e:GetHandler(),tp) then
+		e:Reset()
 	end
+end
+function s.attack(c,tp)
+	if not Duel.IsExistingMatchingCard(s.atkfilter,tp,LOCATION_MZONE,0,1,nil) then return false end
+	Duel.Hint(HINT_SELECTMSG,tp,HINTMSG_ATTACK)
+	local tc=Duel.SelectMatchingCard(tp,s.atkfilter,tp,LOCATION_MZONE,0,1,1,nil):GetFirst()
+	if not tc then return false end
+	tc:RegisterFlagEffect(id,RESET_EVENT|RESETS_STANDARD|RESET_PHASE|PHASE_END,0,1)
+	--it may have attacked already in the first Battle Phase
+	local e1=Effect.CreateEffect(c)
+	e1:SetType(EFFECT_TYPE_SINGLE)
+	e1:SetCode(EFFECT_EXTRA_ATTACK)
+	e1:SetProperty(EFFECT_FLAG_CANNOT_DISABLE+EFFECT_FLAG_IGNORE_IMMUNE)
+	e1:SetValue(99)
+	e1:SetReset(RESET_EVENT|RESETS_STANDARD|RESET_PHASE|PHASE_END)
+	tc:RegisterEffect(e1,true)
+	local g,direct=tc:GetAttackableTarget()
+	local bc=nil
+	if #g>0 and not (direct and Duel.SelectYesNo(tp,31)) then
+		Duel.Hint(HINT_SELECTMSG,tp,HINTMSG_ATTACKTARGET)
+		bc=g:Select(tp,1,1,nil):GetFirst()
+	elseif #g==0 and not direct then
+		return false
+	end
+	Duel.ForceAttack(tc,bc)
+	return true
 end
