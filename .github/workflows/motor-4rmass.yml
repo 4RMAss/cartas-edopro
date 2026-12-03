@@ -1,9 +1,13 @@
 # Compila el motor de duelos (libocgcore.so) que usa el servidor "Anime Server by 4RMAss":
-# es el motor oficial de Project Ignis (la misma versión que publica ProjectIgnis/bin) con el
-# parche core/pendulos-zona-principal.patch: si la sala tiene a la vez Zonas de Monstruo Extra y
-# Zonas de Péndulo separadas, los Péndulos boca arriba del Extra Deck pueden ir a cualquier
-# Zona de Monstruo Principal. Se compila igual que el oficial (musl, estático).
-# Se ejecuta al cambiar el parche y una vez al día, por si Project Ignis actualizó el motor.
+# es el motor oficial de Project Ignis (la misma versión que publica ProjectIgnis/bin) con los
+# parches de core/*.patch:
+#  - pendulos-zona-principal.patch: si la sala tiene a la vez Zonas de Monstruo Extra y Zonas de
+#    Péndulo separadas, los Péndulos boca arriba del Extra Deck pueden ir a cualquier Zona de
+#    Monstruo Principal.
+#  - battle-phase-otra-vez.patch: Duel.ConductBattlePhaseAgain(jugador), para cartas que hacen
+#    "la Battle Phase otra vez este turno" desde la Main Phase 2 (sin pasar de turno).
+# Se compila igual que el oficial (musl, estático).
+# Se ejecuta al cambiar un parche y una vez al día, por si Project Ignis actualizó el motor.
 name: Motor 4RMAss
 
 on:
@@ -11,7 +15,7 @@ on:
   push:
     branches: [main]
     paths:
-      - 'core/pendulos-zona-principal.patch'
+      - 'core/*.patch'
       - '.github/workflows/motor-4rmass.yml'
   schedule:
     - cron: '23 8 * * *'
@@ -36,7 +40,7 @@ jobs:
           MSG="$(git -C /tmp/bin log -1 --format=%s)"
           HASH="$(echo "$MSG" | grep -oE '[0-9a-f]{7,40}' | tail -1 || true)"
           echo "Último motor oficial: $MSG"
-          PATCH_SUM="$(sha256sum core/pendulos-zona-principal.patch | cut -c1-16)"
+          PATCH_SUM="$(cat core/*.patch | sha256sum | cut -c1-16)"
           echo "hash=$HASH" >> "$GITHUB_OUTPUT"
           echo "version=${HASH:-master} $PATCH_SUM" >> "$GITHUB_OUTPUT"
           if [ "$GITHUB_EVENT_NAME" = "schedule" ] && [ -f core/libocgcore.so ] && [ "$(cat core/VERSION 2>/dev/null)" = "${HASH:-master} $PATCH_SUM" ]; then
@@ -44,14 +48,14 @@ jobs:
             echo "skip=1" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Descargar el código del motor y aplicar el parche
+      - name: Descargar el código del motor y aplicar los parches
         if: steps.ver.outputs.skip != '1'
         run: |
           git clone -q https://github.com/edo9300/ygopro-core.git /tmp/core
           cd /tmp/core
           if [ -n "${{ steps.ver.outputs.hash }}" ]; then git checkout -q "${{ steps.ver.outputs.hash }}"; fi
           git submodule update --init --recursive -q
-          git apply "$GITHUB_WORKSPACE/core/pendulos-zona-principal.patch"
+          for p in "$GITHUB_WORKSPACE"/core/*.patch; do echo "Parche: $p"; git apply "$p"; done
           git diff --stat
 
       - name: Compilar (musl, estático, como el oficial)
@@ -78,6 +82,6 @@ jobs:
           git config user.email "4RMAss@users.noreply.github.com"
           git add core/libocgcore.so core/VERSION
           if git diff --cached --quiet; then echo "Nada que subir"; exit 0; fi
-          git commit -m "Motor 4RMAss: libocgcore ${{ steps.ver.outputs.hash }} + Péndulos en Zona Principal"
+          git commit -m "Motor 4RMAss: libocgcore ${{ steps.ver.outputs.hash }} + parches 4RMAss"
           git pull -q --rebase origin main
           git push origin HEAD:main
