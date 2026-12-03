@@ -55,12 +55,13 @@ IMGS = os.path.join(DATA_DIR, "personajes_img.json")
 CREADOR = os.path.join(DATA_DIR, "creador.html")  # creador de cartas manga (abierto con el enlace)
 ARTE = os.path.join(DATA_DIR, "personajes_arte.json")  # imágenes grandes para el cartel VS (opcional)
 CORR = os.path.join(DATA_DIR, "correcciones.json")  # duelos anulados y personajes puestos a mano por 4RMAss
+DECKS = os.path.join(DATA_DIR, "decks.json")  # decks de los personajes (apartado Decks de personajes)
 # las demás direcciones salen de la de personajes.json (misma carpeta "ranking" del repositorio)
 URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes.json") else ""
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.14"
+VERSION = "3.15"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -304,7 +305,8 @@ def updater():
         if URL_BASE:
             files += [(URL_BASE + "tiers.json", TIERS), (URL_BASE + "torneos.json", TOURN),
                       (URL_BASE + "nerfeos.json", NERFS), (URL_BASE + "salon_fama.json", SALON),
-                      (URL_BASE + "jugadores.json", ALIASES), (URL_BASE + "correcciones.json", CORR)]
+                      (URL_BASE + "jugadores.json", ALIASES), (URL_BASE + "correcciones.json", CORR),
+                      (URL_BASE + "decks.json", DECKS)]
         if URL_BASE:
             try:  # la lista de nombres de cartas es grande: se baja como mucho una vez al día
                 if not os.path.exists(CARDS) or time.time() - os.path.getmtime(CARDS) > 86400:
@@ -1237,7 +1239,7 @@ border-radius:10px;padding:10px;text-align:center;font-weight:700}.podium span{d
 padding:5px 8px;font-size:.85rem}.badge small{display:block;color:#8d96ad;font-size:.75rem}
 .icons{font-size:1.05rem;letter-spacing:2px}
 .tierrow{display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-top:1px solid #232a42}.tierrow:first-child{border-top:none}
-.tierrow .chips{display:flex;flex-wrap:wrap;gap:5px}.chip{background:#22294a;border-radius:8px;padding:2px 7px;font-size:.82rem}
+details.deck{border-top:1px solid #262d47;padding:2px 0}details.deck summary{cursor:pointer;padding:6px 0;display:flex;align-items:center;gap:6px;flex-wrap:wrap}.deckcols{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px}.deckcols h4{margin:4px 0;color:#ffd56b}.deckcols ul{margin:0;padding-left:4px;list-style:none;font-size:.86rem}.deckcols .qty{color:#9fb3ff;display:inline-block;min-width:24px}input.buscar{width:100%;box-sizing:border-box;padding:8px;margin:4px 0 8px;border-radius:8px;border:1px solid #3a4468;background:#10142a;color:#e8ecff}.tierrow .chips{display:flex;flex-wrap:wrap;gap:5px}.chip{background:#22294a;border-radius:8px;padding:2px 7px;font-size:.82rem}
 .chip .upc{color:#7ee2a1}.chip .dnc{color:#ff8a8a}
 .av{display:inline-block;width:28px;height:28px;border-radius:50%;background:#2a2550 50% 14%/165% no-repeat;
 vertical-align:middle;margin-right:5px;border:2px solid #7ee2a1;box-sizing:border-box}
@@ -1876,6 +1878,91 @@ def cards_html(period_duels):
 
 
 # ---------------------------------------------------------------- tier list en vivo
+class Decks:
+    """decks.json en memoria (se vuelve a leer solo si cambió)."""
+    def __init__(self):
+        self.mtime, self.data = None, {}
+
+    def get(self):
+        try:
+            m = os.path.getmtime(DECKS)
+        except OSError:
+            return {}
+        if m != self.mtime:
+            self.data, self.mtime = load_json(DECKS, {}), m
+        return self.data
+
+    def deck(self, ci, di):
+        try:
+            c = self.get().get("personajes", [])[int(ci)]
+            return c["nombre"], c["decks"][int(di)]
+        except (IndexError, ValueError, KeyError, TypeError):
+            return None, None
+
+
+DECKS_DATA = Decks()
+
+
+def decks_count():
+    return sum(len(c.get("decks") or []) for c in DECKS_DATA.get().get("personajes") or [])
+
+
+def decks_html():
+    """Apartado de la página principal: la lista se descarga recién al abrirlo (la página sigue siendo liviana)."""
+    total = decks_count()
+    if not total:
+        return ""
+    script = ("<script>(function(){var box=document.getElementById('decks');if(!box)return;"
+              "box.addEventListener('toggle',function(ev){var d=ev.target;if(!d.open||d.dataset.ok||!d.dataset.u)return;"
+              "d.dataset.ok=1;var t=d.querySelector('.cargar');fetch(d.dataset.u).then(function(r){return r.text()})"
+              ".then(function(h){t.innerHTML=h;t.classList.remove('muted')}).catch(function(){t.textContent="
+              "'No se pudo cargar.';delete d.dataset.ok})},true)})();"
+              "function buscarDeck(v){v=v.toLowerCase();document.querySelectorAll('#decks details.deck').forEach("
+              "function(d){d.style.display=d.dataset.f.indexOf(v)<0?'none':''})}</script>")
+    return (f'<h2>🗂️ Decks de personajes</h2><details class="tours" id="decks" data-u="/decks"><summary>Ver los '
+            f'{total} decks</summary><div class="cargar muted">Cargando…</div></details>{script}')
+
+
+def decks_list_html():
+    rows = []
+    for ci, c in enumerate(DECKS_DATA.get().get("personajes") or []):
+        for di, d in enumerate(c.get("decks") or []):
+            m, e, sd = (sum(n for _cid, n in d.get(k) or []) for k in ("main", "extra", "side"))
+            find = html.escape(f'{c["nombre"]} {d["nombre"]}'.lower())
+            rows.append(
+                f'<details class="deck" data-u="/deck/{ci}/{di}" data-f="{find}"><summary>{avatar(c["nombre"])} '
+                f'<b>{html.escape(c["nombre"])}</b> <span class="muted">· {html.escape(d["nombre"])} · '
+                f'Main {m} · Extra {e} · Side {sd}</span></summary>'
+                f'<p><a class="dl" href="/deck/{ci}/{di}.ydk">⬇ Descargar .ydk</a></p>'
+                f'<div class="cargar muted">Cargando…</div></details>')
+    return ('<p class="sub">Toca un deck para ver sus cartas. ⬇ Descargar .ydk: lo guardas en la carpeta deck de '
+            'EDOPro para usarlo.</p><input class="buscar" type="search" placeholder="Buscar personaje o deck" '
+            f'oninput="buscarDeck(this.value)">{"".join(rows)}')
+
+
+def deck_list_html(d):
+    names = DECKS_DATA.get().get("nombres") or {}
+    cols = []
+    for key, title in (("main", "Main Deck"), ("extra", "Extra Deck"), ("side", "Side Deck")):
+        cards = d.get(key) or []
+        if not cards:
+            continue
+        items = "".join(f'<li><span class="qty">{n}×</span> {html.escape(names.get(str(cid), str(cid)))}</li>'
+                        for cid, n in cards)
+        cols.append(f'<div><h4>{title} ({sum(n for _c, n in cards)})</h4><ul>{items}</ul></div>')
+    return f'<div class="deckcols">{"".join(cols)}</div>'
+
+
+def deck_ydk(d):
+    lines = ["#created by Anime Server by 4RMAss", "#main"]
+    for key, head in (("main", None), ("extra", "#extra"), ("side", "!side")):
+        if head:
+            lines.append(head)
+        for cid, n in d.get(key) or []:
+            lines += [str(cid)] * n
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
 def tierlist_html(chars):
     tier, points, _default = tiers_info()
     order = sorted(points, key=lambda t: -points[t])
@@ -2045,7 +2132,7 @@ def render_public(params):
     duel_html = ("".join(f'<div class="duel">{duel_line(d, key)}</div>' for d in period_duels)
                  or '<p class="sub">—</p>')
     extra_html = upsets_html(period_duels, key) + achievements_html(players, ach)
-    stats_html = tierlist_html(chars) + cards_html(period_duels)
+    stats_html = tierlist_html(chars) + decks_html() + cards_html(period_duels)
     tours_html = ('<h2>Torneos</h2><p class="sub">Cada tipo de torneo tiene su apartado: tócalo para ver sus '
                   'torneos, del más reciente al primero, y toca un torneo para ver su tabla, sus grupos o sus llaves. '
                   'Los duelos de torneo también suman, el doble, a la tabla general.</p>'
@@ -2281,6 +2368,24 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def send_deck(self, rest):
+        ydk = rest.endswith(".ydk")
+        ci, _, di = (rest[:-4] if ydk else rest).partition("/")
+        char, d = DECKS_DATA.deck(ci, di)
+        if not d:
+            return self.send_html("<p>Ese deck no existe.</p>", 404)
+        if not ydk:
+            return self.send_html(deck_list_html(d))
+        data = deck_ydk(d)
+        fname = re.sub(r'[\\/:*?"<>|]', "_", d["nombre"]) + ".ydk"
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Disposition", "attachment; filename=\"%s\"; filename*=UTF-8''%s"
+                         % (fname.encode("ascii", "replace").decode().replace("?", "_"), urllib.parse.quote(fname)))
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     def do_GET(self):
         CHAR.load()
         NERF.load()
@@ -2305,6 +2410,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_portrait(path[len("/arte/"):-len(".jpg")], ART)
         elif path.startswith("/img/") and path.endswith(".jpg"):
             self.send_portrait(path[len("/img/"):-len(".jpg")])
+        elif path.startswith("/deck/"):
+            self.send_deck(path[len("/deck/"):])
+        elif path == "/decks":
+            self.send_html(decks_list_html())
         elif path == "/admin":
             if not self.authorized():
                 return self.ask_auth()
