@@ -44,12 +44,11 @@ function s.operation(e,tp,eg,ep,ev,re,r,rp)
 	e1:SetReset(RESET_EVENT|RESETS_STANDARD|RESET_PHASE|PHASE_END)
 	tc:RegisterEffect(e1,true)
 	local g,direct=tc:GetAttackableTarget()
-	local bc=nil
 	if #g>0 and not (direct and Duel.SelectYesNo(tp,31)) then
 		Duel.Hint(HINT_SELECTMSG,tp,HINTMSG_ATTACKTARGET)
-		bc=g:Select(tp,1,1,nil):GetFirst()
-	elseif #g==0 and not direct then
-		return
+		Duel.ForceAttack(tc,g:Select(tp,1,1,nil):GetFirst())
+	elseif direct then
+		--direct attack (the game can only force an attack on a monster): its Damage Step
+		Duel.CalculateDamage(tc,nil,true)
 	end
-	Duel.ForceAttack(tc,bc)
 end
