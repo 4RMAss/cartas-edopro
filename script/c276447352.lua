@@ -1,27 +1,31 @@
 --Surprise Attack from Beyond (Anime)
 --Script: 4RMAss · Anime Server by 4RMAss
 local s,id=GetID()
---The second Battle Phase happens in this same turn (the turn does not advance).
---When it resolves, 1 monster that was Normal or Special Summoned this turn declares an attack (a real battle).
---The card stays face-up until the End Phase: activate it again to attack with another of those monsters.
---Each of them can attack once. It also works with a revived "The Winged Dragon of Ra" or any Divine-Beast.
+--EDOPro cannot go back from Main Phase 2 to the Battle Phase, so that Battle Phase is conducted like this
+--(in this same turn, the turn does not advance):
+--after it resolves, the card stays face-up until the End Phase and you can use its effect (on the field, or in the GY
+--or banished if it leaves the field) each time you want to declare an attack with a monster that was Normal or Special
+--Summoned this turn. Each of them can attack once. Attacking is optional. Every attack is declared for real, so your
+--opponent can respond to the attack declaration (e.g. "Negate Attack"). If an effect ends the Battle Phase, no more
+--attacks can be declared. It also works with a revived "The Winged Dragon of Ra" or any Divine-Beast.
 function s.initial_effect(c)
+	--Activate
 	local e1=Effect.CreateEffect(c)
 	e1:SetType(EFFECT_TYPE_ACTIVATE)
 	e1:SetCode(EVENT_FREE_CHAIN)
 	e1:SetCondition(s.condition)
 	e1:SetOperation(s.operation)
 	c:RegisterEffect(e1)
-	--stays on the field during that Battle Phase
+	--stays face-up on the field until the End Phase
 	local e2=Effect.CreateEffect(c)
 	e2:SetType(EFFECT_TYPE_SINGLE)
 	e2:SetCode(EFFECT_REMAIN_FIELD)
 	c:RegisterEffect(e2)
-	--attack with another monster that was Normal or Special Summoned this turn
+	--declare an attack during that Battle Phase
 	local e3=Effect.CreateEffect(c)
 	e3:SetDescription(aux.Stringid(id,0))
 	e3:SetType(EFFECT_TYPE_IGNITION)
-	e3:SetRange(LOCATION_SZONE)
+	e3:SetRange(LOCATION_SZONE|LOCATION_GRAVE|LOCATION_REMOVED)
 	e3:SetCondition(s.atkcon)
 	e3:SetOperation(s.atkop)
 	c:RegisterEffect(e3)
@@ -29,15 +33,11 @@ end
 function s.condition(e,tp,eg,ep,ev,re,r,rp)
 	return Duel.IsTurnPlayer(tp) and Duel.IsPhase(PHASE_MAIN2)
 end
---monsters Normal or Special Summoned this turn that have not attacked yet in this Battle Phase
-function s.atkfilter(c)
-	return c:IsFaceup() and (c:IsStatus(STATUS_SUMMON_TURN) or c:IsStatus(STATUS_SPSUMMON_TURN))
-		and c:CanAttack() and c:GetFlagEffect(id)==0
-end
 function s.operation(e,tp,eg,ep,ev,re,r,rp)
 	local c=e:GetHandler()
+	--the Battle Phase is conducted again this turn
+	c:RegisterFlagEffect(id,RESET_PHASE|PHASE_END,0,1)
 	if c:IsRelateToEffect(e) and c:IsLocation(LOCATION_SZONE) then
-		c:RegisterFlagEffect(id,RESET_EVENT|RESETS_STANDARD|RESET_PHASE|PHASE_END,0,1)
 		--sent to the GY when the End Phase starts
 		local e1=Effect.CreateEffect(c)
 		e1:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_CONTINUOUS)
@@ -49,20 +49,43 @@ function s.operation(e,tp,eg,ep,ev,re,r,rp)
 		e1:SetReset(RESET_EVENT|RESETS_STANDARD|RESET_PHASE|PHASE_END)
 		c:RegisterEffect(e1)
 	end
-	s.attack(c,tp)
+	--an effect that ends the Battle Phase (e.g. "Negate Attack") ends this one
+	local e2=Effect.CreateEffect(c)
+	e2:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_CONTINUOUS)
+	e2:SetCode(EVENT_CHAIN_END)
+	e2:SetLabelObject(c)
+	e2:SetOperation(s.endop)
+	e2:SetReset(RESET_PHASE|PHASE_END)
+	Duel.RegisterEffect(e2,tp)
+end
+function s.endop(e,tp,eg,ep,ev,re,r,rp)
+	if Duel.IsBattlePhase() and Duel.IsPlayerAffectedByEffect(tp,EFFECT_SKIP_BP) then
+		e:GetLabelObject():ResetFlagEffect(id)
+		e:Reset()
+	end
+end
+--monsters Normal or Special Summoned this turn that have not attacked yet in that Battle Phase
+function s.atkfilter(c)
+	return c:IsFaceup() and (c:IsStatus(STATUS_SUMMON_TURN) or c:IsStatus(STATUS_SPSUMMON_TURN))
+		and c:CanAttack() and c:GetFlagEffect(id)==0
 end
 function s.atkcon(e,tp,eg,ep,ev,re,r,rp)
-	return e:GetHandler():GetFlagEffect(id)>0 and Duel.IsTurnPlayer(tp) and Duel.IsPhase(PHASE_MAIN2)
+	return e:GetHandler():GetFlagEffect(id)>0 and Duel.IsPhase(PHASE_MAIN2)
 		and Duel.IsExistingMatchingCard(s.atkfilter,tp,LOCATION_MZONE,0,1,nil)
 end
 function s.atkop(e,tp,eg,ep,ev,re,r,rp)
-	s.attack(e:GetHandler(),tp)
-end
-function s.attack(c,tp)
-	if not Duel.IsExistingMatchingCard(s.atkfilter,tp,LOCATION_MZONE,0,1,nil) then return end
+	local c=e:GetHandler()
+	if c:GetFlagEffect(id)==0 then return end
 	Duel.Hint(HINT_SELECTMSG,tp,HINTMSG_ATTACK)
-	local tc=Duel.SelectMatchingCard(tp,s.atkfilter,tp,LOCATION_MZONE,0,1,1,nil):GetFirst()
-	if not tc then return end
+	local sg=Duel.SelectMatchingCard(tp,s.atkfilter,tp,LOCATION_MZONE,0,1,1,true,nil)
+	if not sg or #sg==0 then return end
+	local tc=sg:GetFirst()
+	if s.declare(c,tp,tc) then
+		tc:RegisterFlagEffect(id,RESET_EVENT|RESETS_STANDARD|RESET_PHASE|PHASE_END,0,1)
+	end
+end
+--a real attack declaration: the opponent can respond to it
+function s.declare(c,tp,tc)
 	--it may have attacked already in the first Battle Phase
 	local e1=Effect.CreateEffect(c)
 	e1:SetType(EFFECT_TYPE_SINGLE)
@@ -72,13 +95,41 @@ function s.attack(c,tp)
 	e1:SetReset(RESET_EVENT|RESETS_STANDARD|RESET_PHASE|PHASE_END)
 	tc:RegisterEffect(e1,true)
 	local g,direct=tc:GetAttackableTarget()
-	if #g==0 and not direct then return end
-	tc:RegisterFlagEffect(id,RESET_EVENT|RESETS_STANDARD|RESET_PHASE|PHASE_END,0,1)
+	if #g==0 and not direct then return false end
 	if #g>0 and not (direct and Duel.SelectYesNo(tp,31)) then
 		Duel.Hint(HINT_SELECTMSG,tp,HINTMSG_ATTACKTARGET)
-		Duel.ForceAttack(tc,g:Select(tp,1,1,nil):GetFirst())
-	else
-		--direct attack (the game can only force an attack on a monster): its Damage Step
-		Duel.CalculateDamage(tc,nil,true)
+		local bg=g:Select(tp,1,1,true,nil)
+		if not bg or #bg==0 then return false end
+		Duel.ForceAttack(tc,bg:GetFirst())
+		return true
 	end
+	--direct attack: the game can only force an attack on a monster, so the attack is changed to a direct attack
+	--just before it is declared
+	local dummy=g:GetFirst()
+	local se=nil
+	if not dummy then
+		se=Effect.CreateEffect(c)
+		se:SetType(EFFECT_TYPE_FIELD)
+		se:SetCode(EFFECT_SELF_ATTACK)
+		se:SetProperty(EFFECT_FLAG_PLAYER_TARGET)
+		se:SetTargetRange(1,0)
+		se:SetReset(RESET_PHASE|PHASE_END)
+		Duel.RegisterEffect(se,tp)
+		dummy=tc
+	end
+	local ce=Effect.CreateEffect(c)
+	ce:SetType(EFFECT_TYPE_SINGLE)
+	ce:SetCode(EFFECT_ATTACK_COST)
+	ce:SetProperty(EFFECT_FLAG_CANNOT_DISABLE+EFFECT_FLAG_IGNORE_IMMUNE)
+	ce:SetCost(aux.TRUE)
+	ce:SetOperation(function(e)
+		if se then se:Reset() end
+		Duel.ChangeAttackTarget(nil)
+		Duel.AttackCostPaid()
+		e:Reset()
+	end)
+	ce:SetReset(RESET_EVENT|RESETS_STANDARD|RESET_PHASE|PHASE_END)
+	tc:RegisterEffect(ce,true)
+	Duel.ForceAttack(tc,dummy)
+	return true
 end
