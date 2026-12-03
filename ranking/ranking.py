@@ -52,7 +52,7 @@ SALON = os.path.join(DATA_DIR, "salon_fama.json")
 ALIASES = os.path.join(DATA_DIR, "jugadores.json")
 CARDS = os.path.join(DATA_DIR, "cartas.json")
 IMGS = os.path.join(DATA_DIR, "personajes_img.json")
-CREADOR = os.path.join(DATA_DIR, "creador.html")  # creador de cartas manga (abierto con el enlace)
+CREADOR = os.path.join(DATA_DIR, "creador.html")  # creador de cartas manga (solo con la clave de admin)
 ARTE = os.path.join(DATA_DIR, "personajes_arte.json")  # imágenes grandes para el cartel VS (opcional)
 CORR = os.path.join(DATA_DIR, "correcciones.json")  # duelos anulados y personajes puestos a mano por 4RMAss
 DECKS = os.path.join(DATA_DIR, "decks.json")  # decks de los personajes (apartado Decks de personajes)
@@ -61,7 +61,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.15"
+VERSION = "3.16"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -2138,7 +2138,6 @@ def render_public(params):
                   'Los duelos de torneo también suman, el doble, a la tabla general.</p>'
                   + tournaments_list_html(all_tours))
     body = f"""<h1>🏆 Ranking · {TITLE}</h1>
-<p><a class="dl" href="/creador">🎴 Creador de cartas</a></p>
 <div id="vivo">{live_html(duels)}</div>
 <script>setInterval(function(){{fetch('/vivo').then(function(r){{return r.text()}}).then(function(t){{document.getElementById('vivo').innerHTML=t}}).catch(function(){{}})}},10000)</script>
 <p class="sub">Cada temporada es un año con 2 semestres: los puntos empiezan de cero en cada semestre y en cada
@@ -2418,7 +2417,9 @@ class Handler(BaseHTTPRequestHandler):
             if not self.authorized():
                 return self.ask_auth()
             self.send_html(render_admin())
-        elif path == "/creador":  # abierto: cualquiera con el enlace puede entrar
+        elif path == "/creador":  # solo el admin (la misma clave que /admin)
+            if not self.authorized():
+                return self.ask_auth()
             try:
                 self.send_html(open(CREADOR, encoding="utf-8").read())
             except OSError:
