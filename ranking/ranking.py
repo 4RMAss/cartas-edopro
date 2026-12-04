@@ -56,12 +56,13 @@ CREADOR = os.path.join(DATA_DIR, "creador.html")  # creador de cartas manga (sol
 ARTE = os.path.join(DATA_DIR, "personajes_arte.json")  # imágenes grandes para el cartel VS (opcional)
 CORR = os.path.join(DATA_DIR, "correcciones.json")  # duelos anulados y personajes puestos a mano por 4RMAss
 DECKS = os.path.join(DATA_DIR, "decks.json")  # decks de los personajes (apartado Decks de personajes)
+ERRORS = os.path.join(DATA_DIR, "errores.json")  # errores de los jugadores y su solución
 # las demás direcciones salen de la de personajes.json (misma carpeta "ranking" del repositorio)
 URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes.json") else ""
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.20"
+VERSION = "3.21"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -306,7 +307,7 @@ def updater():
             files += [(URL_BASE + "tiers.json", TIERS), (URL_BASE + "torneos.json", TOURN),
                       (URL_BASE + "nerfeos.json", NERFS), (URL_BASE + "salon_fama.json", SALON),
                       (URL_BASE + "jugadores.json", ALIASES), (URL_BASE + "correcciones.json", CORR),
-                      (URL_BASE + "decks.json", DECKS)]
+                      (URL_BASE + "decks.json", DECKS), (URL_BASE + "errores.json", ERRORS)]
         if URL_BASE:
             try:  # la lista de nombres de cartas es grande: se baja como mucho una vez al día
                 if not os.path.exists(CARDS) or time.time() - os.path.getmtime(CARDS) > 86400:
@@ -1239,7 +1240,7 @@ border-radius:10px;padding:10px;text-align:center;font-weight:700}.podium span{d
 padding:5px 8px;font-size:.85rem}.badge small{display:block;color:#8d96ad;font-size:.75rem}
 .icons{font-size:1.05rem;letter-spacing:2px}
 .tierrow{display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-top:1px solid #232a42}.tierrow:first-child{border-top:none}
-details.deck{border-top:1px solid #262d47;padding:2px 0}details.deck summary{cursor:pointer;padding:6px 0;display:flex;align-items:center;gap:6px;flex-wrap:wrap}details.pj{border-top:1px solid #262d47;padding:2px 0}details.pj summary{cursor:pointer;padding:6px 0;display:flex;align-items:center;gap:6px;flex-wrap:wrap}.opts{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px}button.opt{font:inherit;font-size:.88rem;font-weight:600;padding:6px 12px;border-radius:8px;border:1px solid #3a4468;background:#1a2040;color:#e8ecff;cursor:pointer}button.opt.on{background:#ffd56b;color:#1b1600;border-color:#ffd56b}.ver{padding-bottom:6px}.deckcols{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px}.deckcols h4{margin:4px 0;color:#ffd56b}.deckcols ul{margin:0;padding-left:4px;list-style:none;font-size:.86rem}.deckcols .qty{color:#9fb3ff;display:inline-block;min-width:24px}input.buscar{width:100%;box-sizing:border-box;padding:8px;margin:4px 0 8px;border-radius:8px;border:1px solid #3a4468;background:#10142a;color:#e8ecff}.tierrow .chips{display:flex;flex-wrap:wrap;gap:5px}.chip{background:#22294a;border-radius:8px;padding:2px 7px;font-size:.82rem}
+details.deck{border-top:1px solid #262d47;padding:2px 0}details.deck summary{cursor:pointer;padding:6px 0;display:flex;align-items:center;gap:6px;flex-wrap:wrap}details.err{border-top:1px solid #262d47;padding:2px 0}details.err summary{cursor:pointer;padding:7px 0;font-weight:600}details.err .msg{font-family:monospace;font-size:.82rem;background:#0f1430;border:1px solid #262d47;border-radius:6px;padding:6px 8px}details.err ol{margin:4px 0 8px;padding-left:22px}details.err li{margin:3px 0}details.pj{border-top:1px solid #262d47;padding:2px 0}details.pj summary{cursor:pointer;padding:6px 0;display:flex;align-items:center;gap:6px;flex-wrap:wrap}.opts{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px}button.opt{font:inherit;font-size:.88rem;font-weight:600;padding:6px 12px;border-radius:8px;border:1px solid #3a4468;background:#1a2040;color:#e8ecff;cursor:pointer}button.opt.on{background:#ffd56b;color:#1b1600;border-color:#ffd56b}.ver{padding-bottom:6px}.deckcols{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px}.deckcols h4{margin:4px 0;color:#ffd56b}.deckcols ul{margin:0;padding-left:4px;list-style:none;font-size:.86rem}.deckcols .qty{color:#9fb3ff;display:inline-block;min-width:24px}input.buscar{width:100%;box-sizing:border-box;padding:8px;margin:4px 0 8px;border-radius:8px;border:1px solid #3a4468;background:#10142a;color:#e8ecff}.tierrow .chips{display:flex;flex-wrap:wrap;gap:5px}.chip{background:#22294a;border-radius:8px;padding:2px 7px;font-size:.82rem}
 .chip .upc{color:#7ee2a1}.chip .dnc{color:#ff8a8a}
 .av{display:inline-block;width:28px;height:28px;border-radius:50%;background:#2a2550 50% 14%/165% no-repeat;
 vertical-align:middle;margin-right:5px;border:2px solid #7ee2a1;box-sizing:border-box}
@@ -2044,6 +2045,23 @@ def tierlist_html(chars):
             f'los que aún no jugaron.</p>{"".join(rows)}</details>')
 
 
+def errors_html():
+    """Apartado «Errores y soluciones»: los errores que les salen a los jugadores (errores.json) y cómo arreglarlos."""
+    items = [x for x in (load_json(ERRORS, {}).get("errores") or []) if x.get("titulo")]
+    if not items:
+        return ""
+    rows = []
+    for x in items:
+        msg = f'<p class="msg">{html.escape(x["mensaje"])}</p>' if x.get("mensaje") else ""
+        cause = f'<p><b>Qué pasa:</b> {html.escape(x["causa"])}</p>' if x.get("causa") else ""
+        steps = "".join(f"<li>{html.escape(str(p))}</li>" for p in x.get("pasos") or [])
+        steps = f"<p><b>Cómo solucionarlo:</b></p><ol>{steps}</ol>" if steps else ""
+        rows.append(f'<details class="err"><summary>⚠️ {html.escape(x["titulo"])}</summary>{msg}{cause}{steps}</details>')
+    return ('<h2>🛠️ Errores y soluciones</h2><p class="sub">Si te sale alguno de estos errores en EDOPro, tócalo para ver '
+            f'qué significa y cómo arreglarlo.</p><details class="tours"><summary>Ver los errores ({len(items)})</summary>'
+            f'{"".join(rows)}</details>')
+
+
 def salon_html(all_tours):
     cats, last = salon_data(all_tours)
     if not cats and not last.get("podio"):
@@ -2221,6 +2239,7 @@ parecido (desde un {MIN_PCT}% de parecido).</p>{chars_table(chars)}
 <p class="sub">Del más reciente al primero. ⬇ Repetición: descarga el duelo para verlo en EDOPro ({keep_text()}).
 En los matches hay un solo botón con todas sus repeticiones (un .zip), y aparece recién cuando el match termina.
 ⚠ Nerfeo: el deck usó cartas nerfeadas para ese personaje; 4RMAss decide si lo anula.</p>{duel_html}</details>
+{errors_html()}
 <footer>Se cuenta por el nombre que usas en EDOPro. 4RMAss revisa y corrige los resultados. · v{VERSION}</footer>"""
     return page(body)
 
