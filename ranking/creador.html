@@ -1934,7 +1934,7 @@ function pick(c) {
 let artSeq = 0;
 async function officialArt(c) {
   const my = ++artSeq;
-  const name = stripTag(c.full || c.name).replace(/\s*\((5d'?s|vg|tf\d*|tag force\s*\d*|ocg|tcg)\)\s*$/i, '').trim();
+  const name = stripTag(c.full || c.name).replace(/\s*\((vg|tf\d*|tag force\s*\d*|ocg|tcg)\)\s*$/i, '').trim();
   if (!name) return;
   setStatus(`Buscando la ilustración oficial de «${name}»…`);
   try {
