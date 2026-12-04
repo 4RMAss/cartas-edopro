@@ -1927,6 +1927,30 @@ function pick(c) {
   update(patch);
   resultsEl.replaceChildren();
   if (c.image) { $('url').value = c.image; useExternalImage(c.image); }
+  else if (c.mine || c.base) officialArt(c);
+}
+/* Your cards and the base game's anime/manga cards: use the artwork of the official card with the same name
+   (YGOPRODeck has the official artwork already cut out of the card). Anime-only cards have no official artwork. */
+let artSeq = 0;
+async function officialArt(c) {
+  const my = ++artSeq;
+  const name = stripTag(c.full || c.name).replace(/\s*\((5d'?s|vg|tf\d*|tag force\s*\d*|ocg|tcg)\)\s*$/i, '').trim();
+  if (!name) return;
+  setStatus(`Buscando la ilustración oficial de «${name}»…`);
+  try {
+    const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 8000);
+    const r = await fetch(`https://db.ygoprodeck.com/api/v7/cardinfo.php?name=${encodeURIComponent(name)}`, { signal: ctl.signal });
+    clearTimeout(t);
+    const j = await r.json();
+    if (my !== artSeq) return;
+    const img = r.ok && j.data && j.data[0] && (j.data[0].card_images || [])[0];
+    const url = img && (img.image_url_cropped || img.image_url);
+    if (!url) { setStatus(`«${name}» no tiene carta oficial con ilustración: súbela desde tu equipo o pega su URL.`, 'warn'); return; }
+    $('url').value = url;
+    useExternalImage(url);
+  } catch (e) {
+    if (my === artSeq) setStatus('No se pudo buscar la ilustración oficial ahora. Puedes subirla desde tu equipo o pegar su URL.', 'warn');
+  }
 }
 $('q').addEventListener('input', () => { clearTimeout(debT); debT = setTimeout(doSearch, 350); });
 $('lang').addEventListener('change', doSearch);
