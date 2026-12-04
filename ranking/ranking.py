@@ -62,7 +62,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.21"
+VERSION = "3.22"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -452,6 +452,10 @@ def init_db():
                     "notes text, first_seen integer, last_seen integer)")
         con.execute("create table if not exists rooms(id integer primary key autoincrement, roomid integer, "
                     "names text, best_of integer, first_seen integer, last_seen integer)")
+        # torneos creados desde /admin y marcadores puestos a mano (van en la copia de seguridad)
+        con.execute("create table if not exists admin_tours(tid text primary key, data text, ts integer)")
+        con.execute("create table if not exists tour_scores(tid text, a text, b text, wa integer, wb integer, "
+                    "primary key(tid, a, b))")
 
 
 def scan_once():
@@ -794,10 +798,33 @@ def split_team(entry):
     return [p.strip() for p in re.split(r"\s*&\s*", str(entry)) if p.strip()]
 
 
+def load_admin_tours():
+    """Torneos creados desde la página de administración (con la imagen de participantes)."""
+    try:
+        with db_lock, db() as con:
+            rows = con.execute("select data from admin_tours order by ts").fetchall()
+        return [json.loads(r[0]) for r in rows]
+    except Exception:
+        return []
+
+
+def load_tour_scores():
+    """{id del torneo: {(a, b): (victorias de a, victorias de b)}} puestos a mano por el admin."""
+    out = {}
+    try:
+        with db_lock, db() as con:
+            for r in con.execute("select tid, a, b, wa, wb from tour_scores"):
+                out.setdefault(r[0], {})[(r[1], r[2])] = (int(r[3]), int(r[4]))
+    except Exception:
+        pass
+    return out
+
+
 def tournaments_info():
     out = []
     amap = alias_map()
-    for t in (load_json(TOURN, {}).get("torneos") or []):
+    scores = load_tour_scores()
+    for t in (load_json(TOURN, {}).get("torneos") or []) + load_admin_tours():
         try:
             unit_of = {}   # frozenset(miembros en minúsculas) -> nombre del jugador o del equipo
             members_of = {}
@@ -814,12 +841,15 @@ def tournaments_info():
             open_ = bool(t.get("inscripcion"))
             tid = slug(str(t.get("nombre") or "Torneo")) + "-" + str(t["inicio"])
             signups = load_signups(tid) if open_ else []
-            seeds = [u for u in (unit(p) for p in t.get("participantes") or []) if u]
+            # un lugar vacío ("") en las llaves es un pase directo para el rival
+            seeds = [u for u in (BYE if not str(p).strip() else unit(p) for p in t.get("participantes") or [])
+                     if u is not None]
             groups = {str(g): [u for u in (unit(p) for p in members) if u]
                       for g, members in (t.get("grupos") or {}).items()}
-            if open_ and not seeds and not groups:  # sin lista fija: juegan los inscritos
+            if open_ and not [u for u in seeds if u != BYE] and not groups:  # sin lista fija: juegan los inscritos
                 seeds = [u for u in (unit(p) for p in signups) if u]
-            units = seeds + [u for members in groups.values() for u in members if u not in seeds]
+            units = [u for u in seeds if u != BYE] + [u for members in groups.values() for u in members
+                                                      if u not in seeds]
             fmt = norm_format(t.get("formato"))
             ko = t.get("inicio_eliminacion")
             name = str(t.get("nombre") or "Torneo")
@@ -847,6 +877,9 @@ def tournaments_info():
                 "open": open_,
                 "signups": signups,
                 "bo": max(1, int(t.get("al_mejor_de") or 1)),
+                "admin": bool(t.get("_admin")),
+                "pchars": {canon(str(k), amap).lower(): str(v) for k, v in (t.get("personajes") or {}).items() if v},
+                "scores": scores.get(tid, {}),
             })
         except Exception as exc:
             print("Torneo mal escrito en torneos.json:", exc, flush=True)
@@ -1128,12 +1161,61 @@ def bracket(t, seeds):
                     winner = a
                 elif wb >= need:
                     winner = b
+                ov = score_override(t, a, b)
+                if ov and score_ok(ov[0], ov[1], need, winner, a, b):  # marcador corregido por el admin
+                    wa, wb = ov
             matches.append({"a": a, "b": b, "wa": wa, "wb": wb, "winner": winner})
             nxt.append(winner)
         rounds.append(matches)
         current = nxt
     champ = current[0] if current and current[0] not in (None, BYE) else None
     return rounds, champ
+
+
+def score_override(t, a, b):
+    sc = t.get("scores") or {}
+    k = (a.lower(), b.lower())
+    if k in sc:
+        return sc[k]
+    if (k[1], k[0]) in sc:
+        wb, wa = sc[(k[1], k[0])]
+        return wa, wb
+    return None
+
+
+def score_ok(wa, wb, need, winner, a, b):
+    """El marcador puesto a mano no puede cambiar quién gana la llave ni dar una victoria que no hubo."""
+    if min(wa, wb) < 0:
+        return False
+    if winner is None:
+        return wa < need and wb < need
+    if winner == a:
+        return wa == need and wb < need
+    return wb == need and wa < need
+
+
+def seeded_slots(names):
+    """Llaves por puntos (names ya ordenados de más a menos): el 1.º contra el último, el 2.º contra el
+    penúltimo..., y los dos mejores en lados opuestos (solo se cruzan en la final). Si no son potencia de 2,
+    los mejores pasan directo (lugar vacío)."""
+    size = 1
+    while size < max(2, len(names)):
+        size *= 2
+    order = [1]
+    while len(order) < size:
+        m = len(order) * 2
+        order = [x for s in order for x in (s, m + 1 - s)]
+    return [names[s - 1] if s <= len(names) else "" for s in order]
+
+
+def snake_groups(names, g):
+    """Grupos por puntos (en serpiente): los mejores quedan repartidos, uno por grupo."""
+    letters = [chr(65 + i) for i in range(g)]
+    groups = {x: [] for x in letters}
+    for i, n in enumerate(names):
+        row, col = divmod(i, g)
+        groups[letters[col if row % 2 == 0 else g - 1 - col]].append(n)
+    return groups
 
 
 def head_to_head(duels):
@@ -1217,7 +1299,12 @@ padding:4px 10px;font-size:.85rem;color:#c9d3f2;text-decoration:none}.tabs a.on{
 .dl.lock{color:#9aa3bd;font-size:.8rem}
 .match{background:#171c2e;border:1px solid #2a3150;border-radius:8px;font-size:.85rem}
 .match div{display:flex;justify-content:space-between;padding:5px 8px}.match div+div{border-top:1px solid #232a42}
-.match .w{color:#7ee2a1;font-weight:700}.match .tbd{color:#7f88a0;font-style:italic}
+.match .w{color:#7ee2a1;font-weight:700}.match .av{width:20px;height:20px;margin-right:4px;border-width:1px}
+form.nt label{display:flex;flex-direction:column;gap:3px;margin:7px 0;font-size:.85rem;color:#b9c4e6}
+form.nt input,form.nt select,form.score input{background:#0f1320;color:#e8ecf5;border:1px solid #3c4878;border-radius:7px;padding:7px;font-size:.9rem}
+#t_tab input{width:100%;box-sizing:border-box}#t_tab input.bad{border-color:#ff6b6b;background:#2a1418}#t_tab input.new{border-color:#d9b44a}
+#t_tab td{padding:4px}form.score{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 0;border-top:1px solid #232a42;font-size:.88rem}
+form.score input{width:46px;padding:5px}.okmsg{background:#173a26;border-radius:8px;padding:8px 10px}.errmsg{background:#4a1f26;border-radius:8px;padding:8px 10px}.match .tbd{color:#7f88a0;font-style:italic}
 .usage{display:flex;align-items:center;gap:8px;margin:4px 0;font-size:.88rem}
 .usage .lbl{width:150px;flex-shrink:0}.usage .b{height:14px;background:#5b4bb0;border-radius:4px}
 .dl{font-size:.78rem;margin-left:6px;white-space:nowrap}
@@ -1530,7 +1617,8 @@ def bracket_html(t):
                 if p == BYE:
                     return '<div><span class="tbd">—</span></div>'
                 cls = ' class="w"' if m["winner"] == p else ""
-                return f'<div><span{cls}>{html.escape(p)}</span><b>{w}</b></div>'
+                pc = avatar((t.get("pchars") or {}).get(p.lower()))
+                return f'<div><span{cls}>{pc}{html.escape(p)}</span><b>{w}</b></div>'
             boxes.append(f'<div class="match">{cell(m["a"], m["wa"])}{cell(m["b"], m["wb"])}</div>')
         cols.append(f'<div class="round"><h4>{title}</h4>{"".join(boxes)}</div>')
     return f'<div class="bracket">{"".join(cols)}</div>'
@@ -1563,12 +1651,13 @@ def tour_summary(t):
     return info
 
 
-def league_table(rows, qualify=0):
+def league_table(rows, qualify=0, pchars=None):
     if not rows:
         return '<p class="sub">Sin participantes.</p>'
+    pchars = pchars or {}
     head = '<tr><th>#</th><th>Jugador</th><th>Pts</th><th>V</th><th>D</th><th>E</th><th>Duelos</th></tr>'
     trs = "".join(f'<tr class="top{i}"><td>{i}{" ✓" if qualify and i <= qualify else ""}</td>'
-                  f'<td class="n">{html.escape(r["name"])}</td><td class="p">{r["tpts"]}</td><td>{r["w"]}</td>'
+                  f'<td class="n">{avatar(pchars.get(r["name"].lower()))}{html.escape(r["name"])}</td><td class="p">{r["tpts"]}</td><td>{r["w"]}</td>'
                   f'<td>{r["l"]}</td><td>{r["d"]}</td><td>{r["total"]}</td></tr>' for i, r in enumerate(rows, 1))
     return f"<table>{head}{trs}</table>"
 
@@ -1577,7 +1666,7 @@ def tournament_body(t):
     parts = []
     if t["format"] in ("grupos", "grupos+eliminacion"):
         q = t["qualify"] if t["format"] == "grupos+eliminacion" else 0
-        boxes = "".join(f'<div><h3 style="margin:.4em 0">Grupo {html.escape(g)}</h3>{league_table(rows, q)}</div>'
+        boxes = "".join(f'<div><h3 style="margin:.4em 0">Grupo {html.escape(g)}</h3>{league_table(rows, q, t["pchars"])}</div>'
                         for g, rows in t["group_rows"].items())
         note = (f'<p class="sub">✓ = clasifica a la eliminatoria ({q} por grupo).</p>' if q else "")
         parts.append(f'<h2>Fase de grupos</h2>{note}<div class="groups">{boxes}</div>')
@@ -1587,7 +1676,7 @@ def tournament_body(t):
         parts.append(f'<h2>Eliminatoria{when}</h2><p class="sub">Al mejor de {t["bo"]}: pasa quien gane '
                      f'{t["bo"] // 2 + 1} duelo(s) primero.</p>{bracket_html(t)}')
     if t["format"] == "liga":
-        parts.append(f'<h2>Tabla</h2><p class="sub">3 puntos por victoria y 1 por empate.</p>{league_table(t["rows"])}')
+        parts.append(f'<h2>Tabla</h2><p class="sub">3 puntos por victoria y 1 por empate.</p>{league_table(t["rows"], 0, t["pchars"])}')
     return "".join(parts)
 
 
@@ -1650,11 +1739,12 @@ def render_tournament(params):
         with_ = " y ".join(f"{html.escape(n)} ({html.escape(c)})" if c else html.escape(n) for n, c in cc)
         champ_box = (f'<div class="champ">{f"<div class=pics>{pics}</div>" if pics else ""}<div>'
                      f'<div class="muted">🥇 Campeón</div><div class="who">{with_}</div></div></div>')
+    people = ", ".join(f'{n} ({t["pchars"][n.lower()]})' if n.lower() in t["pchars"] else n
+                       for n in t["everyone"]) or "—"
     body = f"""{back}<h1>🏆 {html.escape(t["name"])}</h1>
 <p class="sub">{html.escape(tour_summary(t))}{html.escape(bonus)}</p>
 {champ_box}
-<p class="sub">Participantes: {html.escape(", ".join(t["everyone"]) or "—")}. Los duelos del torneo valen el doble
-en la tabla general.</p>
+<p class="sub">Participantes: {html.escape(people)}. Los duelos del torneo valen el doble en la tabla general.</p>
 {signup}
 {tournament_body(t)}
 <h2>Duelos del torneo</h2>{dl}
@@ -2319,7 +2409,245 @@ def render_player(params):
     return page(body, s["name"] + " · " + TITLE)
 
 
-def render_admin():
+ADMIN_TOUR_JS = r"""
+(function(){
+var PL=__PL__,CH=__CH__;
+function $(i){return document.getElementById(i)}
+function nz(s){return (s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]/g,'')}
+function lev(a,b){var m=a.length,n=b.length,d=[],i,j;for(i=0;i<=n;i++)d[i]=i;for(i=1;i<=m;i++){var p=d[0];d[0]=i;
+for(j=1;j<=n;j++){var t=d[j];d[j]=Math.min(d[j]+1,d[j-1]+1,p+(a[i-1]===b[j-1]?0:1));p=t}}return d[n]}
+function ratio(a,b){a=nz(a);b=nz(b);if(!a||!b)return 0;return 1-lev(a,b)/Math.max(a.length,b.length)}
+function best(s,list,sub){var a=nz(s),bi='',bs=0;list.forEach(function(x){var r=ratio(s,x),b=nz(x);if(sub&&b.length>=4&&a.length>b.length&&a.indexOf(b)>=0)r=Math.max(r,0.8+0.2*b.length/a.length);if(r>bs){bs=r;bi=x}});return [bi,bs]}
+var tab=$('t_tab');
+function st(m){$('t_st').textContent=m}
+function num(){[].forEach.call(tab.rows,function(r,k){if(k)r.cells[0].textContent=k})}
+function check(){[].forEach.call(tab.querySelectorAll('input'),function(x){var ch=x.getAttribute('list')==='l_ch';
+var L=ch?CH:PL;var ok=!x.value||L.indexOf(x.value.trim())>=0;x.classList.toggle(ch?'bad':'new',!ok)})}
+function row(j,c){var tr=tab.insertRow(-1);tr.innerHTML='<td></td><td><input list="l_pl" maxlength="30" placeholder="Jugador"></td>'+
+'<td><input list="l_ch" maxlength="60" placeholder="Personaje"></td><td><button type="button" class="r">✕</button></td>';
+var i=tr.querySelectorAll('input');i[0].value=j||'';i[1].value=c||'';i[0].oninput=check;i[1].oninput=check;
+tr.querySelector('button').onclick=function(){tr.remove();num()};num();check()}
+function clear(){while(tab.rows.length>1)tab.deleteRow(1)}
+var HEAD=/^(participantes?|jugador(es)?|personajes?|jugadorpersonaje|jugadoresypersonajes|nombres?|torneo)$/;
+function parse(text){var out=[];text.split(/\n/).forEach(function(line){
+ line=line.replace(/[|_*•·~"“”]+/g,' ').replace(/^\s*\d+\s*[.)\-:°º]?\s*/,'').trim();
+ if((line.match(/[a-zA-ZáéíóúÁÉÍÓÚñÑ]/g)||[]).length<2||HEAD.test(nz(line)))return;
+ var parts=line.split(/\s*(?:[-–—:=>\/()\[\]]|\t|\s{2,}|\bcon\b|\busa\b)\s*/i).filter(function(p){return /[a-z]/i.test(p)});
+ var j='',c='';
+ if(parts.length>=2){var bi=-1,bs=0;parts.forEach(function(q,k){var r=best(q,CH,1)[1];if(r>bs){bs=r;bi=k}});
+  if(bs>=0.6){c=best(parts[bi],CH,1)[0];j=parts.filter(function(_,k){return k!==bi}).join(' ')}else{j=parts[0];c=parts.slice(1).join(' ')}}
+ else{var w=line.split(/\s+/),bk=0,bsc=0,bm='';for(var k=1;k<w.length&&k<=4;k++){var b=best(w.slice(-k).join(' '),CH,1);if(b[1]>bsc){bsc=b[1];bk=k;bm=b[0]}}
+  if(bsc>=0.75){c=bm;j=w.slice(0,-bk).join(' ')}else j=line}
+ var bp=best(j,PL);if(bp[1]>=0.8)j=bp[0];
+ if(c&&CH.indexOf(c)<0){var bc=best(c,CH,1);if(bc[1]>=0.6)c=bc[0]}
+ j=j.trim();if(j)out.push([j,c.trim()])});return out}
+function loadTess(cb){if(window.Tesseract)return cb();var s=document.createElement('script');
+s.src='https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';s.onload=cb;
+s.onerror=function(){st('No se pudo cargar el lector de imágenes: revisa tu conexión.')};document.head.appendChild(s)}
+function prep(file,cb){var img=new Image();img.onload=function(){var k=Math.min(3,Math.max(1,1600/Math.max(img.width,1)));
+var cv=document.createElement('canvas');cv.width=Math.round(img.width*k);cv.height=Math.round(img.height*k);var x=cv.getContext('2d');
+x.drawImage(img,0,0,cv.width,cv.height);var d=x.getImageData(0,0,cv.width,cv.height),p=d.data,sum=0,i;
+for(i=0;i<p.length;i+=4){var g=.299*p[i]+.587*p[i+1]+.114*p[i+2];p[i]=p[i+1]=p[i+2]=g;sum+=g}
+if(sum/(p.length/4)<115){for(i=0;i<p.length;i+=4){p[i]=p[i+1]=p[i+2]=255-p[i]}}
+x.putImageData(d,0,0);cb(cv)};img.onerror=function(){st('No se pudo abrir esa imagen.')};img.src=URL.createObjectURL(file)}
+$('t_img').onchange=function(){var f=this.files[0];if(!f)return;st('Leyendo la imagen… (la primera vez tarda un poco más)');
+ loadTess(function(){prep(f,function(cv){Tesseract.recognize(cv,'eng').then(function(r){var rows=parse(r.data.text);
+  if(!rows.length){st('No pude leer nombres en la imagen. Agrégalos a mano con «+ Agregar participante».');return}
+  clear();rows.forEach(function(x){row(x[0],x[1])});
+  st('Leí '+rows.length+' participantes. Revisa y corrige lo que haga falta: en rojo, personajes que no reconozco; en amarillo, jugadores nuevos.')
+ }).catch(function(e){st('No se pudo leer la imagen: '+e)})})})};
+$('t_add').onclick=function(){row('','')};
+function fmt(){var v=$('t_fmt').value;$('t_gr').hidden=v.indexOf('grupos')<0;$('t_kol').hidden=v!=='grupos+eliminacion'}
+$('t_fmt').onchange=fmt;fmt();
+$('nt').onsubmit=function(){var P=[];[].forEach.call(tab.rows,function(r,k){if(!k)return;var i=r.querySelectorAll('input');
+ if(i[0].value.trim())P.push({jugador:i[0].value.trim(),personaje:i[1].value.trim()})});
+ if(P.length<2){st('Hacen falta al menos 2 participantes.');return false}
+ function v(i){return $(i).value.trim()}
+ $('datos').value=JSON.stringify({nombre:v('t_nombre'),categoria:v('t_cat'),formato:v('t_fmt'),inicio:v('t_ini'),fin:v('t_fin'),
+ al_mejor_de:v('t_bo'),grupos:v('t_ng'),clasifican:v('t_cl'),inicio_eliminacion:v('t_ko'),participantes:P});return true};
+})();
+"""
+
+
+def admin_tournaments_html():
+    """Crear torneos desde una imagen, borrar los creados aquí y corregir marcadores de las llaves."""
+    duels = load_duels()
+    allp, _c, tours = stats(duels)
+    amap = alias_map()
+    players = sorted({s["name"] for s in allp} | set(amap.values()), key=str.lower)
+    with CHAR.lock:
+        chars = {c for c, _k in CHAR.decks}
+    chars = sorted(chars | set((load_json(TIERS, {}).get("personajes") or {}).keys()), key=str.lower)
+    cats = sorted({c.get("nombre", "") for c in load_json(SALON, {}).get("categorias") or []}
+                  | {t["category"] for t in tours} - {""}, key=str.lower)
+
+    def dl(i, items):
+        return f'<datalist id="{i}">' + "".join(f'<option value="{html.escape(x)}">' for x in items) + "</datalist>"
+
+    js = (ADMIN_TOUR_JS.replace("__PL__", json.dumps(players, ensure_ascii=False).replace("</", "<\\/"))
+          .replace("__CH__", json.dumps(chars, ensure_ascii=False).replace("</", "<\\/")))
+    form = f"""<h2 id="torneos">🏆 Crear torneo desde una imagen</h2>
+<p class="sub">Carga la imagen con los participantes y sus personajes: la página lee los nombres y tú los revisas.
+Al crear el torneo, los enfrentamientos se arman solos por los puntos del ranking actual: en llaves, el 1.º contra
+el último, el 2.º contra el penúltimo... (los dos mejores solo se cruzan en la final); en grupos, los mejores
+quedan repartidos, uno por grupo.</p>
+<form id="nt" class="nt" method="post" action="/admin"><input type="hidden" name="a" value="crear_torneo">
+<input type="hidden" name="datos" id="datos">
+<label>Nombre del torneo<input id="t_nombre" required maxlength="60"></label>
+<label>Categoría (apartado del Salón de la Fama)<input id="t_cat" list="l_cat" maxlength="60"></label>
+<label>Formato<select id="t_fmt"><option value="eliminacion">Eliminación directa</option><option value="liga">Liga</option>
+<option value="grupos">Fase de grupos</option><option value="grupos+eliminacion">Fase de grupos y eliminatoria</option></select></label>
+<label>Inicio<input type="date" id="t_ini" required></label><label>Fin<input type="date" id="t_fin"></label>
+<label>Al mejor de<select id="t_bo"><option>1</option><option selected>3</option><option>5</option></select></label>
+<div id="t_gr" hidden><label>Cantidad de grupos (vacío = uno cada 4 jugadores)<input type="number" id="t_ng" min="1" max="16"></label>
+<label>Clasifican por grupo<input type="number" id="t_cl" min="1" value="2"></label>
+<label id="t_kol">Inicio de la eliminatoria<input type="date" id="t_ko"></label></div>
+<label>📷 Imagen con los participantes y sus personajes<input type="file" id="t_img" accept="image/*"></label>
+<p id="t_st" class="muted"></p>
+<table id="t_tab"><tr><th>#</th><th>Jugador</th><th>Personaje</th><th></th></tr></table>
+<p><button type="button" id="t_add">+ Agregar participante</button></p>
+<p><button>✅ Crear torneo</button></p></form>
+{dl("l_pl", players)}{dl("l_ch", chars)}{dl("l_cat", cats)}<script>{js}</script>"""
+    mine = [t for t in tours if t["admin"]]
+    made = "".join(
+        f'<div class="duel"><a href="/torneo{q(id=t["id"])}"><b>{html.escape(t["name"])}</b></a>'
+        f'<div class="muted">{html.escape(tour_summary(t))}</div><form method="post" action="/admin" '
+        f'onsubmit="return confirm(\'¿Borrar este torneo?\')"><input type="hidden" name="f" value="{html.escape(t["id"])}">'
+        f'<button class="r" name="a" value="borrar_torneo">Borrar torneo</button></form></div>' for t in mine)
+    made = f"<h2>Torneos creados aquí</h2>{made}" if made else ""
+    rows = []
+    names = {1: "Final", 2: "Semifinal", 4: "Cuartos", 8: "Octavos"}
+    for t in tours:
+        if not t.get("bracket"):
+            continue
+        need = t["bo"] // 2 + 1
+        items = []
+        for rnd in t["bracket"]:
+            for m in rnd:
+                if m["a"] in (None, BYE) or m["b"] in (None, BYE):
+                    continue
+                key = f'{t["id"]}|{m["a"].lower()}|{m["b"].lower()}'
+                has = score_override(t, m["a"], m["b"]) is not None
+                quit_ = '<button class="r" name="a" value="quitar_marcador">Quitar</button>' if has else ""
+                items.append(
+                    f'<form class="score" method="post" action="/admin"><input type="hidden" name="f" value="{html.escape(key)}">'
+                    f'<span class="muted">{names.get(len(rnd), "Ronda")}</span><b>{html.escape(m["a"])}</b>'
+                    f'<input type="number" name="wa" min="0" max="{need}" value="{m["wa"]}"> - '
+                    f'<input type="number" name="wb" min="0" max="{need}" value="{m["wb"]}"><b>{html.escape(m["b"])}</b>'
+                    f'<button name="a" value="marcador">Guardar</button>{quit_}</form>')
+        if items:
+            rows.append(f'<details class="tours"><summary>{html.escape(t["name"])} · al mejor de {t["bo"]}</summary>'
+                        + "".join(items) + "</details>")
+    scores = ('<h2>Marcadores de las llaves</h2><p class="sub">Corrige el marcador de una llave (por ejemplo 2-1 en vez de '
+              '2-0). No cambia quién gana: para eso corrige sus duelos más abajo.</p>' + "".join(rows)) if rows else ""
+    return form + made + scores
+
+
+def admin_create_tournament(raw):
+    try:
+        d = json.loads(raw)
+    except Exception:
+        return "⚠ No se pudo leer el formulario."
+    name = str(d.get("nombre") or "").strip()[:60]
+    fmt = norm_format(d.get("formato"))
+    start = str(d.get("inicio") or "").strip()
+    end = str(d.get("fin") or "").strip() or start
+    if not name:
+        return "⚠ Falta el nombre del torneo."
+    try:
+        parse_day(start)
+        parse_day(end)
+    except Exception:
+        return "⚠ Revisa las fechas de inicio y fin."
+    if end < start:
+        return "⚠ La fecha de fin es antes que la de inicio."
+    amap = alias_map()
+    seen, people = set(), []
+    for p in d.get("participantes") or []:
+        n = canon(str(p.get("jugador") or "").strip()[:30], amap)
+        if n and n.lower() not in seen:
+            seen.add(n.lower())
+            people.append((n, str(p.get("personaje") or "").strip()[:60]))
+    if len(people) < 2:
+        return "⚠ Hacen falta al menos 2 participantes."
+    tid = slug(name) + "-" + start
+    if any(slug(str(x.get("nombre") or "Torneo")) + "-" + str(x.get("inicio")) == tid
+           for x in load_json(TOURN, {}).get("torneos") or []):
+        return "⚠ Ya hay un torneo con ese nombre y esa fecha de inicio."
+    a_, b_ = period_bounds(current_period())
+    players, _c, _t = stats(load_duels(), a_, b_)
+    pts = {s["key"]: s["points"] for s in players}
+    ranked = [n for n, _c in sorted(people, key=lambda x: (-pts.get(x[0].lower(), START_PLAYER), x[0].lower()))]
+    try:
+        bo = int(d.get("al_mejor_de") or 1)
+    except ValueError:
+        bo = 1
+    t = {"nombre": name, "categoria": str(d.get("categoria") or "").strip()[:60], "formato": fmt, "inicio": start,
+         "fin": end, "al_mejor_de": bo if bo in (1, 3, 5) else 1, "personajes": {n: c for n, c in people if c},
+         "puntos_al_crear": {n: round(pts.get(n.lower(), START_PLAYER)) for n in ranked}, "_admin": True}
+    if fmt == "liga":
+        t["participantes"] = ranked
+    elif fmt == "eliminacion":
+        t["participantes"] = seeded_slots(ranked)
+    else:
+        try:
+            g = int(d.get("grupos") or 0)
+        except ValueError:
+            g = 0
+        g = max(1, min(g or round(len(ranked) / 4) or 1, max(1, len(ranked) // 2), 16))
+        t["grupos"] = snake_groups(ranked, g)
+        try:
+            t["clasifican"] = max(1, int(d.get("clasifican") or 2))
+        except ValueError:
+            t["clasifican"] = 2
+        if fmt == "grupos+eliminacion":
+            ko = str(d.get("inicio_eliminacion") or "").strip()
+            try:
+                parse_day(ko)
+            except Exception:
+                return "⚠ Falta la fecha de inicio de la eliminatoria."
+            if not start <= ko <= end:
+                return "⚠ La eliminatoria tiene que empezar entre el inicio y el fin del torneo."
+            t["inicio_eliminacion"] = ko
+    with db_lock, db() as con:
+        con.execute("insert or replace into admin_tours(tid, data, ts) values(?,?,?)",
+                    (tid, json.dumps(t, ensure_ascii=False), int(time.time())))
+    return f"✅ Torneo «{name}» creado con {len(ranked)} participantes."
+
+
+def admin_set_score(f, form, remove):
+    tid, a, b = f.split("|", 2)
+    if remove:
+        with db_lock, db() as con:
+            con.execute("delete from tour_scores where tid=? and ((a=? and b=?) or (a=? and b=?))", (tid, a, b, b, a))
+        return "✅ Marcador quitado: vuelve a contar el de sus duelos."
+    try:
+        wa, wb = int((form.get("wa") or [""])[0]), int((form.get("wb") or [""])[0])
+    except ValueError:
+        return "⚠ Escribe el marcador con números."
+    _p, _c, tours = stats(load_duels())
+    t = next((x for x in tours if x["id"] == tid), None)
+    m = next((m for rnd in (t or {}).get("bracket") or [] for m in rnd
+              if m["a"] not in (None, BYE) and m["b"] not in (None, BYE)
+              and m["a"].lower() == a and m["b"].lower() == b), None)
+    if not m:
+        return "⚠ No encontré esa llave."
+    need = t["bo"] // 2 + 1
+    ra, rb = t["pairs"][(a, b)], t["pairs"][(b, a)]
+    winner = m["a"] if ra >= need else (m["b"] if rb >= need else None)
+    if not score_ok(wa, wb, need, winner, m["a"], m["b"]):
+        if winner:
+            return (f"⚠ Ese marcador cambia quién gana. {winner} tiene que quedar con {need} y el otro con menos "
+                    f"de {need}. Para cambiar al ganador, corrige sus duelos.")
+        return (f"⚠ Esa llave todavía no tiene ganador: ninguno puede llegar a {need}. Para darle la victoria a "
+                "alguien, corrige sus duelos.")
+    with db_lock, db() as con:
+        con.execute("delete from tour_scores where tid=? and a=? and b=?", (tid, b, a))
+        con.execute("insert or replace into tour_scores(tid, a, b, wa, wb) values(?,?,?,?,?)", (tid, a, b, wa, wb))
+    return f"✅ Marcador guardado: {m['a']} {wa} - {wb} {m['b']}."
+
+
+def render_admin(params=None):
     items = []
     duels = load_duels(150)
     for d in duels:
@@ -2345,11 +2673,15 @@ def render_admin():
                            f'Quitar {html.escape(n)}</button></form>' for n in t["signups"])
             signs.append(f'<div class="duel"><b>{html.escape(t["name"])}</b> · inscritos: {btns}</div>')
     signs_html = ("<h2>Inscripciones a torneos</h2>" + "".join(signs)) if signs else ""
-    body = f"""<h1>Administrar resultados</h1>
+    msg = ((params or {}).get("msg") or [""])[0]
+    msg_html = (f'<p class="{"errmsg" if msg.startswith("⚠") else "okmsg"}">{html.escape(msg)}</p>' if msg else "")
+    body = f"""<h1>Administrar resultados</h1>{msg_html}
 <p><a class="dl" href="/creador">🎴 Creador de cartas manga</a></p>
 <p><a href="/admin/respaldo">⬇ Descargar copia de seguridad de los resultados</a>
 <span class="muted">(guárdala en tu PC o en Drive; si algún día se pierde el servidor, con ella se recupera todo)</span></p>
 {signs_html}
+{admin_tournaments_html()}
+<h2>Duelos</h2>
 <p class="sub">Los cambios se aplican al momento en el <a href="/">ranking</a>. Los duelos con
 <span class="warn">⚠ Nerfeo</span> usaron cartas nerfeadas para su personaje: puedes anularlos.</p>
 {''.join(items) or '<p class="sub">Todavía no hay duelos registrados.</p>'}"""
@@ -2513,7 +2845,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/admin":
             if not self.authorized():
                 return self.ask_auth()
-            self.send_html(render_admin())
+            self.send_html(render_admin(params))
         elif path == "/creador":  # solo el admin (la misma clave que /admin)
             if not self.authorized():
                 return self.ask_auth()
@@ -2575,9 +2907,19 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized():
             return self.ask_auth()
         length = int(self.headers.get("Content-Length", "0") or 0)
-        form = urllib.parse.parse_qs(self.rfile.read(min(length, 10000)).decode("utf-8"))
+        form = urllib.parse.parse_qs(self.rfile.read(min(length, 200000)).decode("utf-8"))
         f = (form.get("f") or [""])[0]
         a = (form.get("a") or [""])[0]
+        msg, anchor = "", ""
+        if a == "crear_torneo":
+            msg, anchor = admin_create_tournament((form.get("datos") or [""])[0]), "#torneos"
+        elif a == "borrar_torneo" and f:
+            with db_lock, db() as con:
+                con.execute("delete from admin_tours where tid=?", (f,))
+                con.execute("delete from tour_scores where tid=?", (f,))
+            msg, anchor = "✅ Torneo borrado.", "#torneos"
+        elif a in ("marcador", "quitar_marcador") and f.count("|") == 2:
+            msg, anchor = admin_set_score(f, form, a == "quitar_marcador"), "#torneos"
         sql = {
             "g0": "update duels set corrected=0 where file=?",
             "g1": "update duels set corrected=1 where file=?",
@@ -2594,7 +2936,7 @@ class Handler(BaseHTTPRequestHandler):
             with db_lock, db() as con:
                 con.execute(sql, (f,))
         self.send_response(303)
-        self.send_header("Location", "/admin")
+        self.send_header("Location", "/admin" + ("?" + urllib.parse.urlencode({"msg": msg}) if msg else "") + anchor)
         self.send_header("Content-Length", "0")
         self.end_headers()
 
