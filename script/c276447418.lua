@@ -43,6 +43,7 @@ function s.damop(e,tp,eg,ep,ev,re,r,rp)
 		Duel.Hint(HINT_SELECTMSG,1-tp,HINTMSG_ATTACKTARGET)
 		local at=tg:Select(1-tp,1,1,nil):GetFirst()
 		Duel.HintSelection(at)
-		Duel.ForceAttack(tc,at)
+		--attack outside of the Battle Phase (it does not use up your Battle Phase)
+		Duel.CalculateDamage(tc,at)
 	end
 end
