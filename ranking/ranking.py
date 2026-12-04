@@ -61,7 +61,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.19"
+VERSION = "3.20"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -2063,8 +2063,9 @@ def salon_html(all_tours):
         f'<div class="card"><h4>{html.escape(c.get("nombre", ""))}</h4>'
         + "".join(f'<div class="r"><span>{html.escape(str(n))}</span><span class="st">{stars(k)}</span></div>'
                   for n, k in c.get("campeones") or [])
+        + ("" if c.get("campeones") else '<div class="r muted">Todavía sin campeones</div>')
         + "</div>" for c in cats)
-    return (f'<h2>🏛️ Salón de la Fama</h2><p class="sub">Campeones de los torneos, desde antes del servidor. '
+    return (f'<h2>🏛️ Salón de la Fama</h2><p class="sub">Campeones de los torneos. '
             f'Cada 🌟 es un torneo ganado.</p>{podium_html}'
             f'<details class="tours"><summary>Ver campeones por categoría ({len(cats)})</summary>'
             f'<div class="fame">{cards}</div></details>')
