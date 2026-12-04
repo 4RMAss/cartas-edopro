@@ -1794,21 +1794,38 @@ function tryLoad(src, cors) {
 // 1) direct with CORS → 2) CORS image proxy → 3) plain load (shows, but export falls back)
 async function loadExternal(url) {
   try { return { img: await tryLoad(url, true), tainted: false, via: 'directa' }; } catch (e) {}
+  // the ranking server brings the image (Yugipedia / YGOPRODeck), so it can be exported
+  if (/^https?:$/.test(location.protocol)) {
+    try { return { img: await tryLoad('/externa?u=' + encodeURIComponent(url), false), tainted: false, via: 'servidor' }; } catch (e) {}
+  }
   try { return { img: await tryLoad('https://images.weserv.nl/?url=' + encodeURIComponent(url), true), tainted: false, via: 'proxy CORS' }; } catch (e) {}
   try { return { img: await tryLoad(url, false), tainted: true, via: 'sin CORS' }; } catch (e) {}
   throw new Error('blocked');
 }
-async function useExternalImage(url) {
-  if (!/^https?:\/\//i.test(url)) { setStatus('La URL debe empezar por https:// o http://', 'warn'); return; }
+async function useExternalImage(url, wholeCard) {
+  if (!/^https?:\/\//i.test(url)) { setStatus('La URL debe empezar por https:// o http://', 'warn'); return false; }
   setStatus('Cargando ilustración…');
   try {
     const r = await loadExternal(url);
-    art = r.img; artTainted = r.tainted; artSourceUrl = url; update({ zoom: 1, ox: 0, oy: 0 });
+    art = r.img; artTainted = r.tainted; artSourceUrl = url; update(wholeCard ? frameCardArt(r.img) : { zoom: 1, ox: 0, oy: 0 });
     if (r.tainted) setStatus('Imagen cargada, pero su servidor no permite exportarla (CORS). Al descargar se usará el arte de ejemplo; para incluirla, guárdala y súbela desde tu equipo.', 'warn', { href: url, text: 'Abrir imagen' });
     else setStatus(`Ilustración cargada (conexión ${r.via}).`, 'ok');
+    return true;
   } catch (e) {
     setStatus('No se pudo cargar la imagen desde aquí: el sitio o este visor bloquean imágenes externas. Ábrela, guárdala y súbela con «Subir desde el equipo».', 'warn', { href: url, text: 'Abrir imagen' });
+    return false;
   }
+}
+/* A whole card image (anime card from Yugipedia): zoom and move it so its art window fills the art box. */
+function frameCardArt(img) {
+  const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height, B = artBox();
+  const R = { x: .117, y: .181, w: .765, h: .524 };            // art window of a standard card
+  const fit = Math.max(B.w / iw, B.h / ih);
+  const sc = Math.max(B.w / (R.w * iw), B.h / (R.h * ih));
+  const zoom = Math.max(1, Math.min(4, sc / fit));
+  const s = fit * zoom, cx = (R.x + R.w / 2) * iw, cy = (R.y + R.h / 2) * ih;
+  const lim = v => Math.max(-100, Math.min(100, +v.toFixed(2)));
+  return { zoom: +zoom.toFixed(3), ox: lim(s * (iw / 2 - cx) / B.w * 100), oy: lim(s * (ih / 2 - cy) / B.h * 100) };
 }
 function useFile(file) {
   if (!file || !file.type.startsWith('image/')) { setStatus('Ese archivo no es una imagen.', 'warn'); return; }
@@ -1927,13 +1944,45 @@ function pick(c) {
   update(patch);
   resultsEl.replaceChildren();
   if (c.image) { $('url').value = c.image; useExternalImage(c.image); }
-  else if (c.mine || c.base) officialArt(c);
+  else if (c.mine || c.base) cardArt(c);
 }
 /* Your cards and the base game's anime/manga cards: use the artwork of the official card with the same name
    (YGOPRODeck has the official artwork already cut out of the card). Anime-only cards have no official artwork. */
-let artSeq = 0;
-async function officialArt(c) {
+let artSeq = 0, animeArtIdx = null;
+/* Artwork of the cards that only exist in the anime: index made from Yugipedia (ranking/arte_anime.json in the repo).
+   "a" = artwork only (the one shown on yugioh.com, or the anime one without the card), "c" = the whole anime card. */
+async function animeArtIndex() {
+  if (animeArtIdx) return animeArtIdx;
+  try {
+    const repo = ghCfg().repo || '4RMAss/cartas-edopro';
+    const r = await fetch(`https://raw.githubusercontent.com/${repo}/main/ranking/arte_anime.json`);
+    const j = await r.json();
+    const idx = {};
+    for (const [k, v] of Object.entries(j.cartas || {})) idx[k.toLowerCase()] = v;
+    animeArtIdx = idx;
+  } catch (e) { return {}; }
+  return animeArtIdx;
+}
+async function cardArt(c) {
   const my = ++artSeq;
+  setStatus('Buscando la ilustración…');
+  const idx = await animeArtIndex();
+  if (my !== artSeq) return;
+  const keys = [c.full, stripTag(c.full || c.name), c.name].filter(Boolean).map(n => String(n).toLowerCase().trim());
+  const hit = keys.map(k => idx[k]).find(Boolean);
+  if (hit) {
+    for (const [path, kind] of hit) {
+      if (await useExternalImage('https://ms.yugipedia.com/' + path, kind === 'c')) {
+        if (my === artSeq && kind === 'c') setStatus('Arte del anime cargado (carta entera, ya encuadrada): ajústalo arrastrando o con la rueda si hace falta.', 'ok');
+        return;
+      }
+      if (my !== artSeq) return;
+    }
+  }
+  return officialArt(c, my);
+}
+async function officialArt(c, seqNo) {
+  const my = seqNo || ++artSeq;
   const name = stripTag(c.full || c.name).replace(/\s*\((vg|tf\d*|tag force\s*\d*|ocg|tcg)\)\s*$/i, '').trim();
   if (!name) return;
   setStatus(`Buscando la ilustración oficial de «${name}»…`);

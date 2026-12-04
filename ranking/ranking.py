@@ -61,7 +61,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.17"
+VERSION = "3.18"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -2368,6 +2368,30 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    EXTERNAL_HOSTS = ("ms.yugipedia.com", "images.ygoprodeck.com")
+
+    def send_external(self, url):
+        """Trae una imagen de Yugipedia o YGOPRODeck para que el creador de cartas la pueda usar y exportar."""
+        limit = 8 * 1024 * 1024
+        try:
+            u = urllib.parse.urlparse(url)
+            if u.scheme != "https" or u.hostname not in self.EXTERNAL_HOSTS:
+                raise ValueError("host")
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (Anime Server by 4RMAss)"})
+            with urllib.request.urlopen(req, timeout=20) as r:
+                ctype = r.headers.get("Content-Type", "")
+                data = r.read(limit + 1)
+            if not ctype.startswith("image/") or len(data) > limit:
+                raise ValueError("tipo")
+        except Exception:
+            return self.send_html(page("<p>No se pudo traer esa imagen.</p>"), 404)
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", "private, max-age=86400")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     def send_deck(self, rest):
         ydk = rest.endswith(".ydk")
         ci, _, di = (rest[:-4] if ydk else rest).partition("/")
@@ -2412,6 +2436,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_portrait(path[len("/img/"):-len(".jpg")])
         elif path.startswith("/deck/"):
             self.send_deck(path[len("/deck/"):])
+        elif path == "/externa":  # imagen de Yugipedia o YGOPRODeck para el creador de cartas (solo admin)
+            if not self.authorized():
+                return self.ask_auth()
+            self.send_external((params.get("u") or [""])[0])
         elif path == "/decks":
             self.send_html(decks_list_html())
         elif path == "/admin":
