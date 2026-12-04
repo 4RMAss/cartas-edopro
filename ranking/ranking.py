@@ -61,7 +61,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.18"
+VERSION = "3.19"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -1239,7 +1239,7 @@ border-radius:10px;padding:10px;text-align:center;font-weight:700}.podium span{d
 padding:5px 8px;font-size:.85rem}.badge small{display:block;color:#8d96ad;font-size:.75rem}
 .icons{font-size:1.05rem;letter-spacing:2px}
 .tierrow{display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-top:1px solid #232a42}.tierrow:first-child{border-top:none}
-details.deck{border-top:1px solid #262d47;padding:2px 0}details.deck summary{cursor:pointer;padding:6px 0;display:flex;align-items:center;gap:6px;flex-wrap:wrap}.deckcols{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px}.deckcols h4{margin:4px 0;color:#ffd56b}.deckcols ul{margin:0;padding-left:4px;list-style:none;font-size:.86rem}.deckcols .qty{color:#9fb3ff;display:inline-block;min-width:24px}input.buscar{width:100%;box-sizing:border-box;padding:8px;margin:4px 0 8px;border-radius:8px;border:1px solid #3a4468;background:#10142a;color:#e8ecff}.tierrow .chips{display:flex;flex-wrap:wrap;gap:5px}.chip{background:#22294a;border-radius:8px;padding:2px 7px;font-size:.82rem}
+details.deck{border-top:1px solid #262d47;padding:2px 0}details.deck summary{cursor:pointer;padding:6px 0;display:flex;align-items:center;gap:6px;flex-wrap:wrap}details.pj{border-top:1px solid #262d47;padding:2px 0}details.pj summary{cursor:pointer;padding:6px 0;display:flex;align-items:center;gap:6px;flex-wrap:wrap}.opts{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px}button.opt{font:inherit;font-size:.88rem;font-weight:600;padding:6px 12px;border-radius:8px;border:1px solid #3a4468;background:#1a2040;color:#e8ecff;cursor:pointer}button.opt.on{background:#ffd56b;color:#1b1600;border-color:#ffd56b}.ver{padding-bottom:6px}.deckcols{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px}.deckcols h4{margin:4px 0;color:#ffd56b}.deckcols ul{margin:0;padding-left:4px;list-style:none;font-size:.86rem}.deckcols .qty{color:#9fb3ff;display:inline-block;min-width:24px}input.buscar{width:100%;box-sizing:border-box;padding:8px;margin:4px 0 8px;border-radius:8px;border:1px solid #3a4468;background:#10142a;color:#e8ecff}.tierrow .chips{display:flex;flex-wrap:wrap;gap:5px}.chip{background:#22294a;border-radius:8px;padding:2px 7px;font-size:.82rem}
 .chip .upc{color:#7ee2a1}.chip .dnc{color:#ff8a8a}
 .av{display:inline-block;width:28px;height:28px;border-radius:50%;background:#2a2550 50% 14%/165% no-repeat;
 vertical-align:middle;margin-right:5px;border:2px solid #7ee2a1;box-sizing:border-box}
@@ -1913,30 +1913,78 @@ def decks_html():
     if not total:
         return ""
     script = ("<script>(function(){var box=document.getElementById('decks');if(!box)return;"
-              "box.addEventListener('toggle',function(ev){var d=ev.target;if(!d.open||d.dataset.ok||!d.dataset.u)return;"
+              "box.addEventListener('toggle',function(ev){var d=ev.target;if(!d.open)return;"
+              "if(d.classList.contains('pj')){var o=d.querySelectorAll('.opt');if(o.length==1&&!o[0].classList.contains('on'))"
+              "verDeck(o[0]);return}"
+              "if(d.dataset.ok||!d.dataset.u)return;"
               "d.dataset.ok=1;var t=d.querySelector('.cargar');fetch(d.dataset.u).then(function(r){return r.text()})"
               ".then(function(h){t.innerHTML=h;t.classList.remove('muted')}).catch(function(){t.textContent="
-              "'No se pudo cargar.';delete d.dataset.ok})},true)})();"
-              "function buscarDeck(v){v=v.toLowerCase();document.querySelectorAll('#decks details.deck').forEach("
+              "'No se pudo cargar.';delete d.dataset.ok})},true);"
+              "box.addEventListener('click',function(ev){var b=ev.target.closest('.opt');if(b)verDeck(b)})})();"
+              "function verDeck(b){var pj=b.closest('.pj'),v=pj.querySelector('.ver');"
+              "pj.querySelectorAll('.opt').forEach(function(x){x.classList.toggle('on',x===b)});"
+              "var top='<p class=\"muted\">'+b.dataset.c+'</p><p><a class=\"dl\" href=\"'+b.dataset.u+'.ydk\">"
+              "⬇ Descargar .ydk</a></p>';"
+              "if(b.dataset.h){v.innerHTML=top+b.dataset.h;v.classList.remove('muted');return}"
+              "v.innerHTML='Cargando…';v.classList.add('muted');fetch(b.dataset.u).then(function(r){return r.text()})"
+              ".then(function(h){b.dataset.h=h;if(b.classList.contains('on')){v.innerHTML=top+h;v.classList.remove('muted')}})"
+              ".catch(function(){v.textContent='No se pudo cargar.'})}"
+              "function buscarDeck(v){v=v.toLowerCase();document.querySelectorAll('#decks details.pj').forEach("
               "function(d){d.style.display=d.dataset.f.indexOf(v)<0?'none':''})}</script>")
     return (f'<h2>🗂️ Decks de personajes</h2><details class="tours" id="decks" data-u="/decks"><summary>Ver los '
             f'{total} decks</summary><div class="cargar muted">Cargando…</div></details>{script}')
 
 
+def decks_by_character():
+    """Agrupa los decks por personaje: las versiones manga ("X (Manga)") van dentro de "X" como opción "Manga".
+    "Leo & Luna (Manga)" va dentro de Leo y también de Luna. Devuelve [(personaje, [(etiqueta, ci, di, deck)])]."""
+    chars = DECKS_DATA.get().get("personajes") or []
+    groups, order = {}, []
+
+    def add(base, item, avatar_name):
+        if base not in groups:
+            groups[base] = {"anime": [], "manga": [], "av": []}
+            order.append(base)
+        groups[base]["manga" if item[3] else "anime"].append(item)
+        groups[base]["av"].append(avatar_name)
+
+    for ci, c in enumerate(chars):
+        name = c["nombre"]
+        manga = name.endswith(" (Manga)")
+        base = name[:-len(" (Manga)")] if manga else name
+        bases = [b.strip() for b in base.split("&")] if manga and "&" in base else [base]
+        for di, d in enumerate(c.get("decks") or []):
+            for b in bases:
+                add(b, (ci, di, d, manga), name)
+    out = []
+    for base in sorted(order, key=lambda x: x.lower()):
+        g = groups[base]
+        opts = []
+        for kind, items in (("Anime", g["anime"]), ("Manga", g["manga"])):
+            for ci, di, d, _m in items:
+                label = kind if len(items) == 1 else (d["nombre"] if kind == "Anime" else f'Manga · {d["nombre"]}')
+                opts.append((label, ci, di, d))
+        av = next((n for n in [base] + g["av"] if n in PORTRAITS.data), base)
+        out.append((base, av, opts))
+    return out
+
+
 def decks_list_html():
     rows = []
-    for ci, c in enumerate(DECKS_DATA.get().get("personajes") or []):
-        for di, d in enumerate(c.get("decks") or []):
+    for base, av, opts in decks_by_character():
+        buttons, find = [], [base]
+        for label, ci, di, d in opts:
             m, e, sd = (sum(n for _cid, n in d.get(k) or []) for k in ("main", "extra", "side"))
-            find = html.escape(f'{c["nombre"]} {d["nombre"]}'.lower())
-            rows.append(
-                f'<details class="deck" data-u="/deck/{ci}/{di}" data-f="{find}"><summary>{avatar(c["nombre"])} '
-                f'<b>{html.escape(c["nombre"])}</b> <span class="muted">· {html.escape(d["nombre"])} · '
-                f'Main {m} · Extra {e} · Side {sd}</span></summary>'
-                f'<p><a class="dl" href="/deck/{ci}/{di}.ydk">⬇ Descargar .ydk</a></p>'
-                f'<div class="cargar muted">Cargando…</div></details>')
-    return ('<p class="sub">Toca un deck para ver sus cartas. ⬇ Descargar .ydk: lo guardas en la carpeta deck de '
-            'EDOPro para usarlo.</p><input class="buscar" type="search" placeholder="Buscar personaje o deck" '
+            find.append(label)
+            buttons.append(f'<button type="button" class="opt" data-u="/deck/{ci}/{di}" '
+                           f'data-c="Main {m} · Extra {e} · Side {sd}">{html.escape(label)}</button>')
+        n = len(opts)
+        rows.append(
+            f'<details class="pj" data-f="{html.escape(" ".join(find).lower())}"><summary>{avatar(av)} '
+            f'<b>{html.escape(base)}</b> <span class="muted">· {n} deck{"s" if n != 1 else ""}</span></summary>'
+            f'<div class="opts">{"".join(buttons)}</div><div class="ver muted">Elige un deck.</div></details>')
+    return ('<p class="sub">Toca un personaje y elige su deck para ver sus cartas. ⬇ Descargar .ydk: lo guardas en la '
+            'carpeta deck de EDOPro para usarlo.</p><input class="buscar" type="search" placeholder="Buscar personaje" '
             f'oninput="buscarDeck(this.value)">{"".join(rows)}')
 
 
