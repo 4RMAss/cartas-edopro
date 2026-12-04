@@ -36,6 +36,7 @@ header.top{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:spac
 header.top h1{font-family:var(--f-display);font-weight:800;font-size:clamp(1.5rem,3.4vw,2.2rem);margin:0;letter-spacing:.01em;text-wrap:balance}
 header.top h1 span{color:var(--gold)}
 header.top p{margin:0;color:var(--muted);font-size:.86rem;max-width:52ch}
+header.top nav{flex-basis:100%}
 .grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,460px);gap:24px;align-items:start}
 @media (max-width:880px){.grid{grid-template-columns:minmax(0,1fr)}.stage{order:-1}}
 .controls{display:flex;flex-direction:column;gap:14px;min-width:0}
@@ -137,6 +138,7 @@ footer{margin-top:28px;color:var(--muted);font-size:.76rem;border-top:1px solid 
 
 <div class="wrap">
   <header class="top">
+    <nav><a class="btn" href="/">← Volver al ranking</a></nav>
     <h1>Yu-Gi-Oh! <span>Manga</span> Card Maker</h1>
     <p>Cartas con el frente minimalista del manga original: nombre, arte grande, estrellas, atributo y los cuadros de ATK/DEF.</p>
   </header>
