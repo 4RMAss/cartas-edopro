@@ -62,7 +62,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.24"
+VERSION = "3.25"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -2457,18 +2457,19 @@ var L=ch?CH:PL;var ok=!x.value||L.indexOf(x.value.trim())>=0;x.classList.toggle(
 var PV=null;
 function drop(){if(PV){PV=null;$('t_vista').innerHTML='<p class="muted">Cambiaste la lista: vuelve a tocar «Ver enfrentamientos».</p>'}}
 function esc(x){return String(x).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;')}
-function lab(n){return n?esc(n)+' ('+PV.puntos[n]+')'+(PV.personajes[n]?' · '+esc(PV.personajes[n]):''):'— pasa directo el rival'}
+function lab(n){return n?esc(n)+(PV.personajes[n]?' · '+esc(PV.personajes[n]):''):'— pasa directo el rival'}
+function gana(){var b=+$('t_bo').value||1;return b>1?'El que gane al mejor de '+b:'El que gane el duelo'}
 function sel(v,k,withBye){var o=PV.jugadores.map(function(n){return '<option value="'+esc(n)+'"'+(n===v?' selected':'')+'>'+lab(n)+'</option>'}).join('');
  if(withBye)o+='<option value=""'+(v===''?' selected':'')+'>— pasa directo el rival</option>';return '<select data-k="'+k+'">'+o+'</select>'}
 var RN={2:'Final',4:'Semifinal',8:'Cuartos de final',16:'Octavos de final',32:'Dieciseisavos de final',64:'Treintaidosavos de final'};
 function draw(){var h='',v=$('t_vista');
- if(PV.formato==='liga'){h='<p class="sub">Liga: todos juegan contra todos. Orden por puntos: '+PV.jugadores.map(lab).join(', ')+'.</p>'}
- else if(PV.formato==='eliminacion'){var S=PV.orden,n=S.length,byes=S.filter(function(x){return !x}).length;
-  h='<p class="sub"><b>'+(RN[n]||'Primera ronda')+'</b> · '+PV.jugadores.length+' participantes'+(byes?', '+byes+' pasan directo a la siguiente ronda':'')+
-  '. Si cambias a alguien de lugar, el que estaba ahí pasa al lugar del otro.</p>';
+ if(PV.formato==='liga'){h='<p class="sub">Liga: todos contra todos.</p><p>'+PV.jugadores.map(lab).join(', ')+'</p>'}
+ else if(PV.formato==='eliminacion'){var S=PV.orden,n=S.length;
+  h='<p class="sub"><b>'+(RN[n]||'Primera ronda')+'</b> · '+gana()+' pasa a la siguiente ronda.</p>';
   for(var i=0;i<n;i+=2){var a=S[i],b=S[i+1],note=(!a||!b)?'<div class="muted">→ '+esc(a||b)+' pasa directo</div>':'';
    h+='<div class="duel"><b>Llave '+(i/2+1)+'</b><div class="score">'+sel(a,i,1)+' <b>vs</b> '+sel(b,i+1,1)+'</div>'+note+'</div>'}}
- else{h='<p class="sub">Grupos por puntos. Si cambias a alguien de lugar, el que estaba ahí pasa al lugar del otro.</p>';
+ else{var q=+$('t_cl').value||2;h='<p class="sub">Todos contra todos dentro de cada grupo'+(PV.formato==='grupos+eliminacion'?
+  '; los '+q+' primeros de cada grupo pasan a la eliminatoria':'')+'.</p>';
   Object.keys(PV.orden).forEach(function(g){h+='<div class="duel"><b>Grupo '+esc(g)+'</b>'+PV.orden[g].map(function(x,i){return '<div class="score">'+sel(x,g+'|'+i,0)+'</div>'}).join('')+'</div>'})}
  v.innerHTML=h;
  [].forEach.call(v.querySelectorAll('select'),function(s){s.onchange=function(){swap(s.getAttribute('data-k'),s.value)}})}
@@ -2551,12 +2552,7 @@ def admin_tournaments_html(duels, tours, allp):
           .replace("__CH__", json.dumps(chars, ensure_ascii=False).replace("</", "<\\/")))
     form = f"""<h2 id="torneos">🏆 Crear torneo desde una imagen</h2>
 <p class="sub">Carga la imagen con los participantes y sus personajes: la página lee los nombres y tú los revisas.
-Con «Ver enfrentamientos» ves quién juega contra quién antes de crearlo y puedes cambiarlo a mano.
-Al crear el torneo, los enfrentamientos se arman solos por los puntos del ranking actual: en llaves, el 1.º contra
-el último, el 2.º contra el penúltimo... (los dos mejores solo se cruzan en la final); en grupos, los mejores
-quedan repartidos, uno por grupo. Un duelo cuenta para el torneo cuando lo juegan dos participantes, cada uno con
-el personaje que tiene anotado (si no tiene personaje, vale cualquiera). En la lista de duelos de abajo puedes
-elegir a mano a qué torneo va cada duelo.</p>
+Con «Ver enfrentamientos» ves quién juega contra quién y puedes cambiarlo a mano antes de crear el torneo.</p>
 <form id="nt" class="nt" method="post" action="/admin"><input type="hidden" name="a" value="crear_torneo">
 <input type="hidden" name="datos" id="datos">
 <label>Nombre del torneo<input id="t_nombre" required maxlength="60"></label>
