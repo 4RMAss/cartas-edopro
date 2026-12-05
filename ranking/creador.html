@@ -411,7 +411,7 @@ footer{margin-top:28px;color:var(--muted);font-size:.76rem;border-top:1px solid 
       <details class="gh" id="ghBox">
         <summary>Configuración del repositorio</summary>
         <div class="ghbody">
-          <p class="note">«Guardar en el repositorio» sube la carta como <code>pics/&lt;ID&gt;.png</code> y, en el mismo commit, borra la imagen anterior de esa carta (<code>.jpg</code>, <code>.jpeg</code>, <code>.webp</code>…). Funciona en el archivo HTML abierto en tu navegador; dentro de Claude el visor bloquea la conexión con GitHub.</p>
+          <p class="note">«Guardar en el repositorio» sube la carta como <code>pics/&lt;ID&gt;.jpg</code> (pesa poco para que tus amigos la descarguen) y, en el mismo commit, borra la imagen anterior de esa carta (<code>.png</code>, <code>.jpeg</code>, <code>.webp</code>…).</p>
           <div id="ghTokSaved" class="toksaved" hidden>
             <div><div class="lbl">Token de GitHub</div><div id="ghTokInfo" class="tokinfo"></div></div>
             <div class="row" style="gap:6px"><button id="ghTokCheck" type="button">Verificar</button><button id="ghTokChange" type="button">Cambiar token</button><button id="ghTokForget" type="button">Olvidar</button></div>
@@ -2453,7 +2453,7 @@ $('gSave').addEventListener('click', async () => {
   else { anchorSave(blob, name); gNote('Recorte guardado como ' + name + '.'); }
 });
 
-/* ---------- upload to GitHub: pics/<id>.png, replacing any older image of that card ---------- */
+/* ---------- upload to GitHub: pics/<id>.jpg (lighter to download), replacing any older image of that card ---------- */
 const GH_KEY = 'mcm-gh-token';
 const ghNote = (t, kind) => { $('ghNote').className = 'note' + (kind ? ' ' + kind : ''); $('ghNote').textContent = t; };
 // The token lives in memory (and localStorage if remembered). It is never read back from an input,
@@ -2592,7 +2592,10 @@ async function renderCardBlob(scale) {
   await fontsReady;
   const c = document.createElement('canvas'); c.width = Math.round(W * scale); c.height = Math.round(H * scale);
   drawCard(c.getContext('2d'), scale);
-  try { return await new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('empty')), 'image/png')); }
+  // JPG on a black background (the rounded corners are transparent): much lighter for players to download
+  const j = document.createElement('canvas'); j.width = c.width; j.height = c.height;
+  const jx = j.getContext('2d'); jx.fillStyle = '#000'; jx.fillRect(0, 0, j.width, j.height); jx.drawImage(c, 0, 0);
+  try { return await new Promise((res, rej) => j.toBlob(b => b ? res(b) : rej(new Error('empty')), 'image/jpeg', .9)); }
   catch (e) { throw new Error('La ilustración viene de una web que no permite exportarla (CORS). Guárdala y súbela desde tu equipo antes de subir la carta.'); }
 }
 const blobToB64 = b => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = rej; fr.readAsDataURL(b); });
@@ -2604,7 +2607,7 @@ $('ghPrep').addEventListener('click', async () => {
   $('ghPrep').disabled = true; ghNote('Revisando la carpeta en GitHub…');
   try {
     const list = await ghAuthRetry(cfg, () => gh(cfg, `/repos/${cfg.repo}/contents/${cfg.dir.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(cfg.branch)}`, { step: 'leer la carpeta' }));
-    const id = state.cardId, target = `${id}.png`;
+    const id = state.cardId, target = `${id}.jpg`;
     const same = (Array.isArray(list) ? list : []).filter(f => f.type === 'file' && IMG_EXT.test(f.name) && f.name.replace(IMG_EXT, '') === id);
     const replaces = same.filter(f => f.name === target);
     const deletes = same.filter(f => f.name !== target).map(f => f.name);
