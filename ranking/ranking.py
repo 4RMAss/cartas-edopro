@@ -62,7 +62,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.23"
+VERSION = "3.24"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -2454,10 +2454,46 @@ function st(m){$('t_st').textContent=m}
 function num(){[].forEach.call(tab.rows,function(r,k){if(k)r.cells[0].textContent=k})}
 function check(){[].forEach.call(tab.querySelectorAll('input'),function(x){var ch=x.getAttribute('list')==='l_ch';
 var L=ch?CH:PL;var ok=!x.value||L.indexOf(x.value.trim())>=0;x.classList.toggle(ch?'bad':'new',!ok)})}
+var PV=null;
+function drop(){if(PV){PV=null;$('t_vista').innerHTML='<p class="muted">Cambiaste la lista: vuelve a tocar «Ver enfrentamientos».</p>'}}
+function esc(x){return String(x).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;')}
+function lab(n){return n?esc(n)+' ('+PV.puntos[n]+')'+(PV.personajes[n]?' · '+esc(PV.personajes[n]):''):'— pasa directo el rival'}
+function sel(v,k,withBye){var o=PV.jugadores.map(function(n){return '<option value="'+esc(n)+'"'+(n===v?' selected':'')+'>'+lab(n)+'</option>'}).join('');
+ if(withBye)o+='<option value=""'+(v===''?' selected':'')+'>— pasa directo el rival</option>';return '<select data-k="'+k+'">'+o+'</select>'}
+var RN={2:'Final',4:'Semifinal',8:'Cuartos de final',16:'Octavos de final',32:'Dieciseisavos de final',64:'Treintaidosavos de final'};
+function draw(){var h='',v=$('t_vista');
+ if(PV.formato==='liga'){h='<p class="sub">Liga: todos juegan contra todos. Orden por puntos: '+PV.jugadores.map(lab).join(', ')+'.</p>'}
+ else if(PV.formato==='eliminacion'){var S=PV.orden,n=S.length,byes=S.filter(function(x){return !x}).length;
+  h='<p class="sub"><b>'+(RN[n]||'Primera ronda')+'</b> · '+PV.jugadores.length+' participantes'+(byes?', '+byes+' pasan directo a la siguiente ronda':'')+
+  '. Si cambias a alguien de lugar, el que estaba ahí pasa al lugar del otro.</p>';
+  for(var i=0;i<n;i+=2){var a=S[i],b=S[i+1],note=(!a||!b)?'<div class="muted">→ '+esc(a||b)+' pasa directo</div>':'';
+   h+='<div class="duel"><b>Llave '+(i/2+1)+'</b><div class="score">'+sel(a,i,1)+' <b>vs</b> '+sel(b,i+1,1)+'</div>'+note+'</div>'}}
+ else{h='<p class="sub">Grupos por puntos. Si cambias a alguien de lugar, el que estaba ahí pasa al lugar del otro.</p>';
+  Object.keys(PV.orden).forEach(function(g){h+='<div class="duel"><b>Grupo '+esc(g)+'</b>'+PV.orden[g].map(function(x,i){return '<div class="score">'+sel(x,g+'|'+i,0)+'</div>'}).join('')+'</div>'})}
+ v.innerHTML=h;
+ [].forEach.call(v.querySelectorAll('select'),function(s){s.onchange=function(){swap(s.getAttribute('data-k'),s.value)}})}
+function cell(k){if(PV.formato==='eliminacion')return [PV.orden,+k];var p=k.split('|');return [PV.orden[p[0]],+p[1]]}
+function keys(){if(PV.formato==='eliminacion')return PV.orden.map(function(_,i){return String(i)});
+ var r=[];Object.keys(PV.orden).forEach(function(g){PV.orden[g].forEach(function(_,i){r.push(g+'|'+i)})});return r}
+function swap(k,val){var c=cell(k),old=c[0][c[1]];if(old===val)return;
+ var j=keys().filter(function(x){if(x===k)return false;var d=cell(x);return d[0][d[1]]===val})[0];
+ c[0][c[1]]=val;if(j!==undefined){var d=cell(j);d[0][d[1]]=old}draw()}
+function payload(){var P=[];[].forEach.call(tab.rows,function(r,k){if(!k)return;var i=r.querySelectorAll('input');
+ if(i[0].value.trim())P.push({jugador:i[0].value.trim(),personaje:i[1].value.trim()})});
+ function v(i){return $(i).value.trim()}
+ return {nombre:v('t_nombre'),categoria:v('t_cat'),formato:v('t_fmt'),fin:v('t_fin'),al_mejor_de:v('t_bo'),grupos:v('t_ng'),
+ clasifican:v('t_cl'),inicio_eliminacion:v('t_ko'),participantes:P}}
+$('t_prev').onclick=function(){var d=payload();if(d.participantes.length<2){st('Hacen falta al menos 2 participantes.');return}
+ $('t_vista').innerHTML='<p class="muted">Armando los enfrentamientos…</p>';
+ fetch('/admin',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+  body:'a=vista_previa&datos='+encodeURIComponent(JSON.stringify(d))}).then(function(r){return r.json()}).then(function(j){
+  if(j.error){$('t_vista').innerHTML='<p class="errmsg">'+esc(j.error)+'</p>';return}PV=j;draw()}).catch(function(){
+  $('t_vista').innerHTML='<p class="errmsg">No se pudo armar la vista previa.</p>'})};
 function row(j,c){var tr=tab.insertRow(-1);tr.innerHTML='<td></td><td><input list="l_pl" maxlength="30" placeholder="Jugador"></td>'+
 '<td><input list="l_ch" maxlength="60" placeholder="Personaje"></td><td><button type="button" class="r">✕</button></td>';
-var i=tr.querySelectorAll('input');i[0].value=j||'';i[1].value=c||'';i[0].oninput=check;i[1].oninput=check;
-tr.querySelector('button').onclick=function(){tr.remove();num()};num();check()}
+var i=tr.querySelectorAll('input');i[0].value=j||'';i[1].value=c||'';
+i[0].oninput=function(){check();drop()};i[1].oninput=function(){check();drop()};
+tr.querySelector('button').onclick=function(){tr.remove();num();drop()};num();check();drop()}
 function clear(){while(tab.rows.length>1)tab.deleteRow(1)}
 var HEAD=/^(participantes?|jugador(es)?|personajes?|jugadorpersonaje|jugadoresypersonajes|nombres?|torneo)$/;
 function parse(text){var out=[];text.split(/\n/).forEach(function(line){
@@ -2489,13 +2525,11 @@ $('t_img').onchange=function(){var f=this.files[0];if(!f)return;st('Leyendo la i
  }).catch(function(e){st('No se pudo leer la imagen: '+e)})})})};
 $('t_add').onclick=function(){row('','')};
 function fmt(){var v=$('t_fmt').value;$('t_gr').hidden=v.indexOf('grupos')<0;$('t_kol').hidden=v!=='grupos+eliminacion'}
-$('t_fmt').onchange=fmt;fmt();
-$('nt').onsubmit=function(){var P=[];[].forEach.call(tab.rows,function(r,k){if(!k)return;var i=r.querySelectorAll('input');
- if(i[0].value.trim())P.push({jugador:i[0].value.trim(),personaje:i[1].value.trim()})});
- if(P.length<2){st('Hacen falta al menos 2 participantes.');return false}
- function v(i){return $(i).value.trim()}
- $('datos').value=JSON.stringify({nombre:v('t_nombre'),categoria:v('t_cat'),formato:v('t_fmt'),fin:v('t_fin'),
- al_mejor_de:v('t_bo'),grupos:v('t_ng'),clasifican:v('t_cl'),inicio_eliminacion:v('t_ko'),participantes:P});return true};
+$('t_fmt').onchange=function(){fmt();drop()};fmt();$('t_ng').oninput=drop;
+$('nt').onsubmit=function(){var d=payload();
+ if(d.participantes.length<2){st('Hacen falta al menos 2 participantes.');return false}
+ if(PV&&PV.formato===d.formato&&PV.formato!=='liga')d.orden=PV.orden;
+ $('datos').value=JSON.stringify(d);return true};
 })();
 """
 
@@ -2517,6 +2551,7 @@ def admin_tournaments_html(duels, tours, allp):
           .replace("__CH__", json.dumps(chars, ensure_ascii=False).replace("</", "<\\/")))
     form = f"""<h2 id="torneos">🏆 Crear torneo desde una imagen</h2>
 <p class="sub">Carga la imagen con los participantes y sus personajes: la página lee los nombres y tú los revisas.
+Con «Ver enfrentamientos» ves quién juega contra quién antes de crearlo y puedes cambiarlo a mano.
 Al crear el torneo, los enfrentamientos se arman solos por los puntos del ranking actual: en llaves, el 1.º contra
 el último, el 2.º contra el penúltimo... (los dos mejores solo se cruzan en la final); en grupos, los mejores
 quedan repartidos, uno por grupo. Un duelo cuenta para el torneo cuando lo juegan dos participantes, cada uno con
@@ -2537,6 +2572,8 @@ elegir a mano a qué torneo va cada duelo.</p>
 <p id="t_st" class="muted"></p>
 <table id="t_tab"><tr><th>#</th><th>Jugador</th><th>Personaje</th><th></th></tr></table>
 <p><button type="button" id="t_add">+ Agregar participante</button></p>
+<p><button type="button" id="t_prev">👀 Ver enfrentamientos</button></p>
+<div id="t_vista"></div>
 <p><button>✅ Crear torneo</button></p></form>
 {dl("l_pl", players)}{dl("l_ch", chars)}{dl("l_cat", cats)}<script>{js}</script>"""
     mine = [t for t in tours if t["admin"]]
@@ -2574,6 +2611,88 @@ elegir a mano a qué torneo va cada duelo.</p>
     return form + made + scores
 
 
+def tour_people(d):
+    """Participantes del formulario: [(nombre, personaje)] sin repetir (con los alias del ranking)."""
+    amap = alias_map()
+    seen, people = set(), []
+    for p in d.get("participantes") or []:
+        n = canon(str(p.get("jugador") or "").strip()[:30], amap)
+        if n and n.lower() not in seen:
+            seen.add(n.lower())
+            people.append((n, str(p.get("personaje") or "").strip()[:60]))
+    return people
+
+
+def tour_points():
+    a_, b_ = period_bounds(current_period())
+    players, _c, _t = stats(load_duels(), a_, b_)
+    return {s["key"]: s["points"] for s in players}
+
+
+def arrange_tournament(fmt, people, d, pts):
+    """Enfrentamientos por puntos (de más a menos). Devuelve (campos del torneo, error)."""
+    ranked = [n for n, _c in sorted(people, key=lambda x: (-pts.get(x[0].lower(), START_PLAYER), x[0].lower()))]
+    out = {}
+    if fmt == "liga":
+        out["participantes"] = ranked
+    elif fmt == "eliminacion":
+        out["participantes"] = seeded_slots(ranked)
+    else:
+        try:
+            g = int(d.get("grupos") or 0)
+        except ValueError:
+            g = 0
+        g = max(1, min(g or round(len(ranked) / 4) or 1, max(1, len(ranked) // 2), 16))
+        out["grupos"] = snake_groups(ranked, g)
+        try:
+            out["clasifican"] = max(1, int(d.get("clasifican") or 2))
+        except ValueError:
+            out["clasifican"] = 2
+    return out, ranked
+
+
+def manual_order(fmt, names, order, amap):
+    """Valida los enfrentamientos cambiados a mano en la vista previa. Devuelve (campos, error)."""
+    want = {n.lower() for n in names}
+    if fmt == "eliminacion":
+        slots = [canon(str(x).strip(), amap) if str(x).strip() else "" for x in (order or [])]
+        size = len(seeded_slots(list(names)))
+        got = [x.lower() for x in slots if x]
+        if len(slots) != size or len(got) != len(set(got)) or set(got) != want:
+            return None, "⚠ La vista previa no coincide con los participantes: vuelve a tocar «Ver enfrentamientos»."
+        if any(not slots[i] and not slots[i + 1] for i in range(0, size, 2)):
+            return None, "⚠ Hay una llave sin ningún jugador: pon a alguien en ella."
+        return {"participantes": slots}, None
+    if fmt in ("grupos", "grupos+eliminacion"):
+        if not isinstance(order, dict):
+            return None, "⚠ La vista previa no coincide con los participantes: vuelve a tocar «Ver enfrentamientos»."
+        groups = {str(k)[:3]: [canon(str(x).strip(), amap) for x in v if str(x).strip()] for k, v in order.items()}
+        got = [x.lower() for v in groups.values() for x in v]
+        if len(got) != len(set(got)) or set(got) != want:
+            return None, "⚠ La vista previa no coincide con los participantes: vuelve a tocar «Ver enfrentamientos»."
+        if any(len(v) < 2 for v in groups.values()):
+            return None, "⚠ Cada grupo necesita al menos 2 jugadores."
+        return {"grupos": groups}, None
+    return {}, None
+
+
+def admin_preview(raw):
+    """Vista previa de los enfrentamientos antes de crear el torneo (para cambiarlos a mano)."""
+    try:
+        d = json.loads(raw)
+    except Exception:
+        return {"error": "No se pudo leer el formulario."}
+    people = tour_people(d)
+    if len(people) < 2:
+        return {"error": "Hacen falta al menos 2 participantes."}
+    fmt = norm_format(d.get("formato"))
+    pts = tour_points()
+    arr, ranked = arrange_tournament(fmt, people, d, pts)
+    return {"formato": fmt, "orden": arr.get("participantes") if fmt == "eliminacion" else arr.get("grupos"),
+            "jugadores": ranked, "puntos": {n: round(pts.get(n.lower(), START_PLAYER)) for n in ranked},
+            "personajes": {n: c for n, c in people if c}}
+
+
 def admin_create_tournament(raw):
     try:
         d = json.loads(raw)
@@ -2591,23 +2710,20 @@ def admin_create_tournament(raw):
         return "⚠ Falta la fecha de fin del torneo."
     if end < start:
         return "⚠ La fecha de fin ya pasó."
-    amap = alias_map()
-    seen, people = set(), []
-    for p in d.get("participantes") or []:
-        n = canon(str(p.get("jugador") or "").strip()[:30], amap)
-        if n and n.lower() not in seen:
-            seen.add(n.lower())
-            people.append((n, str(p.get("personaje") or "").strip()[:60]))
+    people = tour_people(d)
     if len(people) < 2:
         return "⚠ Hacen falta al menos 2 participantes."
     tid = slug(name) + "-" + start
     if any(slug(str(x.get("nombre") or "Torneo")) + "-" + str(x.get("inicio")) == tid
            for x in load_json(TOURN, {}).get("torneos") or []):
         return "⚠ Ya hay un torneo con ese nombre y esa fecha de inicio."
-    a_, b_ = period_bounds(current_period())
-    players, _c, _t = stats(load_duels(), a_, b_)
-    pts = {s["key"]: s["points"] for s in players}
-    ranked = [n for n, _c in sorted(people, key=lambda x: (-pts.get(x[0].lower(), START_PLAYER), x[0].lower()))]
+    pts = tour_points()
+    arr, ranked = arrange_tournament(fmt, people, d, pts)
+    if d.get("orden") is not None and fmt != "liga":  # cambiado a mano en la vista previa
+        man, err = manual_order(fmt, ranked, d.get("orden"), alias_map())
+        if err:
+            return err
+        arr.update(man)
     try:
         bo = int(d.get("al_mejor_de") or 1)
     except ValueError:
@@ -2615,30 +2731,16 @@ def admin_create_tournament(raw):
     t = {"nombre": name, "categoria": str(d.get("categoria") or "").strip()[:60], "formato": fmt, "inicio": start,
          "fin": end, "al_mejor_de": bo if bo in (1, 3, 5) else 1, "personajes": {n: c for n, c in people if c},
          "puntos_al_crear": {n: round(pts.get(n.lower(), START_PLAYER)) for n in ranked}, "_admin": True}
-    if fmt == "liga":
-        t["participantes"] = ranked
-    elif fmt == "eliminacion":
-        t["participantes"] = seeded_slots(ranked)
-    else:
+    t.update(arr)
+    if fmt == "grupos+eliminacion":
+        ko = str(d.get("inicio_eliminacion") or "").strip()
         try:
-            g = int(d.get("grupos") or 0)
-        except ValueError:
-            g = 0
-        g = max(1, min(g or round(len(ranked) / 4) or 1, max(1, len(ranked) // 2), 16))
-        t["grupos"] = snake_groups(ranked, g)
-        try:
-            t["clasifican"] = max(1, int(d.get("clasifican") or 2))
-        except ValueError:
-            t["clasifican"] = 2
-        if fmt == "grupos+eliminacion":
-            ko = str(d.get("inicio_eliminacion") or "").strip()
-            try:
-                parse_day(ko)
-            except Exception:
-                return "⚠ Falta la fecha de inicio de la eliminatoria."
-            if not start <= ko <= end:
-                return "⚠ La eliminatoria tiene que empezar entre hoy y el fin del torneo."
-            t["inicio_eliminacion"] = ko
+            parse_day(ko)
+        except Exception:
+            return "⚠ Falta la fecha de inicio de la eliminatoria."
+        if not start <= ko <= end:
+            return "⚠ La eliminatoria tiene que empezar entre hoy y el fin del torneo."
+        t["inicio_eliminacion"] = ko
     with db_lock, db() as con:
         con.execute("insert or replace into admin_tours(tid, data, ts) values(?,?,?)",
                     (tid, json.dumps(t, ensure_ascii=False), int(time.time())))
@@ -2955,6 +3057,15 @@ class Handler(BaseHTTPRequestHandler):
         f = (form.get("f") or [""])[0]
         a = (form.get("a") or [""])[0]
         msg, anchor = "", ""
+        if a == "vista_previa":
+            data = json.dumps(admin_preview((form.get("datos") or [""])[0]), ensure_ascii=False).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if a == "crear_torneo":
             msg, anchor = admin_create_tournament((form.get("datos") or [""])[0]), "#torneos"
         elif a == "borrar_torneo" and f:
