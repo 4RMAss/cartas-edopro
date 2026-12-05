@@ -4,9 +4,9 @@
   {
    "titulo": "El repositorio no pudo ser clonado (Error: early EOF)",
    "mensaje": "El repositorio https://github.com/4RMAss/cartas-edopro no pudo ser clonado. Error: early EOF",
-   "causa": "La descarga de las cartas del servidor se cortó a la mitad. Suele pasar con datos móviles o con señal débil, porque las cartas del servidor (con sus imágenes) pesan bastante.",
+   "causa": "La descarga de las cartas del servidor se cortó a la mitad. Suele pasar con datos móviles o con señal débil.",
    "pasos": [
-    "Conéctate a un Wi-Fi estable (o a datos con buena señal) y deja al menos 400 MB libres en el celular.",
+    "Conéctate a un Wi-Fi estable (o a datos con buena señal) y deja al menos 200 MB libres en el celular (la descarga pesa unos 60 MB).",
     "Cierra EDOPro por completo.",
     "En la carpeta de EDOPro del celular entra a «repositories» y borra la carpeta «anime-server-4rmass» (si existe): es la descarga a medias.",
     "Abre EDOPro y espera en la pantalla principal, sin cerrarlo ni bloquear el celular, hasta que termine de descargar. En el menú «Repositorios» puedes ver el avance.",
