@@ -62,7 +62,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.22"
+VERSION = "3.23"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -456,6 +456,7 @@ def init_db():
         con.execute("create table if not exists admin_tours(tid text primary key, data text, ts integer)")
         con.execute("create table if not exists tour_scores(tid text, a text, b text, wa integer, wb integer, "
                     "primary key(tid, a, b))")
+        con.execute("create table if not exists tour_duels(file text primary key, tid text)")
 
 
 def scan_once():
@@ -820,6 +821,31 @@ def load_tour_scores():
     return out
 
 
+def load_tour_duels():
+    """{archivo del duelo: id del torneo} elegido a mano por el admin ("" = ese duelo no es de torneo)."""
+    try:
+        with db_lock, db() as con:
+            return {r[0]: r[1] or "" for r in con.execute("select file, tid from tour_duels")}
+    except Exception:
+        return {}
+
+
+def chars_ok(t, d):
+    """En los torneos con personaje anotado para cada jugador, el duelo cuenta solo si cada uno usó el suyo."""
+    pc = t.get("pchars") or {}
+    if not pc:
+        return True
+    for s in (0, 1):
+        for i, n in enumerate(d["team" + str(s)]):
+            want = pc.get(n.lower())
+            if not want:
+                continue
+            got = d["chars"][s][i][0] if i < len(d["chars"][s]) else None
+            if not got or got.lower() != want.lower():
+                return False
+    return True
+
+
 def tournaments_info():
     out = []
     amap = alias_map()
@@ -947,6 +973,7 @@ def stats(duels, start=None, end=None):
     Añade a cada duelo: 'tour' (torneo o None) y 'delta' (puntos ganados/perdidos por lado)."""
     tier, points, default = tiers_info()
     tours = tournaments_info()
+    forced = load_tour_duels()
     players, chars = {}, {}
     history = {}
 
@@ -994,8 +1021,12 @@ def stats(duels, start=None, end=None):
         keys = [[n.lower() for n in d["team" + str(s)]] for s in (0, 1)]
         everyone = set(keys[0]) | set(keys[1])
         sides = [frozenset(keys[0]), frozenset(keys[1])]
-        d["tour"] = next((t for t in tours if t["start"] <= d["ts"] < t["end"]
-                          and sides[0] in t["unit_of"] and sides[1] in t["unit_of"]), None)
+        if d["file"] in forced:  # elegido a mano por el admin
+            d["tour"] = next((t for t in tours if t["id"] == forced[d["file"]]), None)
+            d["tour_manual"] = True
+        else:
+            d["tour"] = next((t for t in tours if t["start"] <= d["ts"] < t["end"]
+                              and sides[0] in t["unit_of"] and sides[1] in t["unit_of"] and chars_ok(t, d)), None)
         k_factor = K_BASE * (K_TOURNAMENT if d["tour"] else 1)
         r0 = 0.5 if d["final"] == 2 else (1.0 if d["final"] == 0 else 0.0)
         side_chars = [[c for c, _p in d["chars"][s]] for s in (0, 1)]
@@ -2463,16 +2494,14 @@ $('nt').onsubmit=function(){var P=[];[].forEach.call(tab.rows,function(r,k){if(!
  if(i[0].value.trim())P.push({jugador:i[0].value.trim(),personaje:i[1].value.trim()})});
  if(P.length<2){st('Hacen falta al menos 2 participantes.');return false}
  function v(i){return $(i).value.trim()}
- $('datos').value=JSON.stringify({nombre:v('t_nombre'),categoria:v('t_cat'),formato:v('t_fmt'),inicio:v('t_ini'),fin:v('t_fin'),
+ $('datos').value=JSON.stringify({nombre:v('t_nombre'),categoria:v('t_cat'),formato:v('t_fmt'),fin:v('t_fin'),
  al_mejor_de:v('t_bo'),grupos:v('t_ng'),clasifican:v('t_cl'),inicio_eliminacion:v('t_ko'),participantes:P});return true};
 })();
 """
 
 
-def admin_tournaments_html():
+def admin_tournaments_html(duels, tours, allp):
     """Crear torneos desde una imagen, borrar los creados aquí y corregir marcadores de las llaves."""
-    duels = load_duels()
-    allp, _c, tours = stats(duels)
     amap = alias_map()
     players = sorted({s["name"] for s in allp} | set(amap.values()), key=str.lower)
     with CHAR.lock:
@@ -2490,14 +2519,16 @@ def admin_tournaments_html():
 <p class="sub">Carga la imagen con los participantes y sus personajes: la página lee los nombres y tú los revisas.
 Al crear el torneo, los enfrentamientos se arman solos por los puntos del ranking actual: en llaves, el 1.º contra
 el último, el 2.º contra el penúltimo... (los dos mejores solo se cruzan en la final); en grupos, los mejores
-quedan repartidos, uno por grupo.</p>
+quedan repartidos, uno por grupo. Un duelo cuenta para el torneo cuando lo juegan dos participantes, cada uno con
+el personaje que tiene anotado (si no tiene personaje, vale cualquiera). En la lista de duelos de abajo puedes
+elegir a mano a qué torneo va cada duelo.</p>
 <form id="nt" class="nt" method="post" action="/admin"><input type="hidden" name="a" value="crear_torneo">
 <input type="hidden" name="datos" id="datos">
 <label>Nombre del torneo<input id="t_nombre" required maxlength="60"></label>
 <label>Categoría (apartado del Salón de la Fama)<input id="t_cat" list="l_cat" maxlength="60"></label>
 <label>Formato<select id="t_fmt"><option value="eliminacion">Eliminación directa</option><option value="liga">Liga</option>
 <option value="grupos">Fase de grupos</option><option value="grupos+eliminacion">Fase de grupos y eliminatoria</option></select></label>
-<label>Inicio<input type="date" id="t_ini" required></label><label>Fin<input type="date" id="t_fin"></label>
+<label>Fin del torneo (empieza al crearlo: cada uno juega cuando pueda)<input type="date" id="t_fin" required></label>
 <label>Al mejor de<select id="t_bo"><option>1</option><option selected>3</option><option>5</option></select></label>
 <div id="t_gr" hidden><label>Cantidad de grupos (vacío = uno cada 4 jugadores)<input type="number" id="t_ng" min="1" max="16"></label>
 <label>Clasifican por grupo<input type="number" id="t_cl" min="1" value="2"></label>
@@ -2550,17 +2581,16 @@ def admin_create_tournament(raw):
         return "⚠ No se pudo leer el formulario."
     name = str(d.get("nombre") or "").strip()[:60]
     fmt = norm_format(d.get("formato"))
-    start = str(d.get("inicio") or "").strip()
-    end = str(d.get("fin") or "").strip() or start
+    start = datetime.now(TZ).strftime("%Y-%m-%d")  # empieza al crearlo: cada uno juega cuando pueda
+    end = str(d.get("fin") or "").strip()
     if not name:
         return "⚠ Falta el nombre del torneo."
     try:
-        parse_day(start)
         parse_day(end)
     except Exception:
-        return "⚠ Revisa las fechas de inicio y fin."
+        return "⚠ Falta la fecha de fin del torneo."
     if end < start:
-        return "⚠ La fecha de fin es antes que la de inicio."
+        return "⚠ La fecha de fin ya pasó."
     amap = alias_map()
     seen, people = set(), []
     for p in d.get("participantes") or []:
@@ -2607,7 +2637,7 @@ def admin_create_tournament(raw):
             except Exception:
                 return "⚠ Falta la fecha de inicio de la eliminatoria."
             if not start <= ko <= end:
-                return "⚠ La eliminatoria tiene que empezar entre el inicio y el fin del torneo."
+                return "⚠ La eliminatoria tiene que empezar entre hoy y el fin del torneo."
             t["inicio_eliminacion"] = ko
     with db_lock, db() as con:
         con.execute("insert or replace into admin_tours(tid, data, ts) values(?,?,?)",
@@ -2649,7 +2679,11 @@ def admin_set_score(f, form, remove):
 
 def render_admin(params=None):
     items = []
-    duels = load_duels(150)
+    all_duels = load_duels()
+    _allp, _allc, all_tours = stats(all_duels)
+    duels = all_duels[:150]
+    now = time.time()
+    choosable = [t for t in sorted(all_tours, key=lambda t: -t["start"]) if t["end"] > now - 60 * 86400]
     for d in duels:
         cls = "duel off" if d["annulled"] else "duel"
         fid = html.escape(d["file"])
@@ -2663,8 +2697,18 @@ def render_admin(params=None):
                '<button class="r" name="a" value="anu">Anular</button>')
             + ('<button name="a" value="orig">Quitar corrección</button>' if d["corrected"] is not None else "")
         )
+        cur = d.get("tour")
+        tnote = (f'🏆 {html.escape(cur["name"])}' if cur else "Fuera de torneo") + (" (elegido a mano)" if d.get("tour_manual") else " (automático)")
+        opts = [t for t in choosable] + ([cur] if cur and cur not in choosable else [])
+        sel = (f'<option value="auto">Automático</option><option value="none"'
+               f'{" selected" if d.get("tour_manual") and not cur else ""}>No es de torneo</option>'
+               + "".join(f'<option value="{html.escape(t["id"])}"{" selected" if d.get("tour_manual") and cur is t else ""}>'
+                         f'{html.escape(t["name"])}</option>' for t in opts))
+        tform = (f'<form method="post" action="/admin" class="score"><input type="hidden" name="f" value="{fid}">'
+                 f'<span class="muted">Torneo: {tnote}</span><select name="tid">{sel}</select>'
+                 f'<button name="a" value="torneo_duelo">Guardar</button></form>')
         items.append(f'<div class="{cls}"><div class="muted">{state}</div>{duel_line(d)}'
-                     f'<form method="post" action="/admin"><input type="hidden" name="f" value="{fid}">{buttons}</form></div>')
+                     f'<form method="post" action="/admin"><input type="hidden" name="f" value="{fid}">{buttons}</form>{tform}</div>')
     signs = []
     for t in tournaments_info():
         if t["open"] and t["signups"]:
@@ -2680,7 +2724,7 @@ def render_admin(params=None):
 <p><a href="/admin/respaldo">⬇ Descargar copia de seguridad de los resultados</a>
 <span class="muted">(guárdala en tu PC o en Drive; si algún día se pierde el servidor, con ella se recupera todo)</span></p>
 {signs_html}
-{admin_tournaments_html()}
+{admin_tournaments_html(all_duels, all_tours, _allp)}
 <h2>Duelos</h2>
 <p class="sub">Los cambios se aplican al momento en el <a href="/">ranking</a>. Los duelos con
 <span class="warn">⚠ Nerfeo</span> usaron cartas nerfeadas para su personaje: puedes anularlos.</p>
@@ -2917,9 +2961,20 @@ class Handler(BaseHTTPRequestHandler):
             with db_lock, db() as con:
                 con.execute("delete from admin_tours where tid=?", (f,))
                 con.execute("delete from tour_scores where tid=?", (f,))
+            with db_lock, db() as con:
+                con.execute("delete from tour_duels where tid=?", (f,))
             msg, anchor = "✅ Torneo borrado.", "#torneos"
         elif a in ("marcador", "quitar_marcador") and f.count("|") == 2:
             msg, anchor = admin_set_score(f, form, a == "quitar_marcador"), "#torneos"
+        elif a == "torneo_duelo" and f:
+            tid = (form.get("tid") or ["auto"])[0]
+            with db_lock, db() as con:
+                if tid == "auto":
+                    con.execute("delete from tour_duels where file=?", (f,))
+                else:
+                    con.execute("insert or replace into tour_duels(file, tid) values(?,?)", (f, "" if tid == "none" else tid))
+            msg = ("✅ Ese duelo vuelve a contar de forma automática." if tid == "auto" else
+                   "✅ Ese duelo ya no cuenta para ningún torneo." if tid == "none" else "✅ Duelo asignado al torneo.")
         sql = {
             "g0": "update duels set corrected=0 where file=?",
             "g1": "update duels set corrected=1 where file=?",
