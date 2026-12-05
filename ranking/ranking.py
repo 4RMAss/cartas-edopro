@@ -62,7 +62,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.25"
+VERSION = "3.26"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -2464,15 +2464,20 @@ function sel(v,k,withBye){var o=PV.jugadores.map(function(n){return '<option val
 var RN={2:'Final',4:'Semifinal',8:'Cuartos de final',16:'Octavos de final',32:'Dieciseisavos de final',64:'Treintaidosavos de final'};
 function draw(){var h='',v=$('t_vista');
  if(PV.formato==='liga'){h='<p class="sub">Liga: todos contra todos.</p><p>'+PV.jugadores.map(lab).join(', ')+'</p>'}
- else if(PV.formato==='eliminacion'){var S=PV.orden,n=S.length;
-  h='<p class="sub"><b>'+(RN[n]||'Primera ronda')+'</b> · '+gana()+' pasa a la siguiente ronda.</p>';
-  for(var i=0;i<n;i+=2){var a=S[i],b=S[i+1],note=(!a||!b)?'<div class="muted">→ '+esc(a||b)+' pasa directo</div>':'';
-   h+='<div class="duel"><b>Llave '+(i/2+1)+'</b><div class="score">'+sel(a,i,1)+' <b>vs</b> '+sel(b,i+1,1)+'</div>'+note+'</div>'}}
+ else if(PV.formato==='eliminacion'){var S=PV.orden,n=S.length,ok=n>=2&&!(n&(n-1));
+  h='<p class="sub"><b>'+(ok&&RN[n]||'Primera ronda')+'</b> · '+gana()+' pasa a la siguiente ronda.</p>';
+  for(var i=0;i<n;i+=2){var a=S[i],b=S[i+1],note=(!a&&!b)?'<div class="muted">Llave vacía: elige un jugador (su rival de antes pasará directo) o '+
+   '<button type="button" class="r" data-del="'+i+'">quítala</button></div>':((!a||!b)?'<div class="muted">→ '+esc(a||b)+' pasa directo</div>':'');
+   h+='<div class="duel"><b>Llave '+(i/2+1)+'</b><div class="score">'+sel(a,i,1)+' <b>vs</b> '+sel(b,i+1,1)+'</div>'+note+'</div>'}
+  if(!ok)h+='<p class="errmsg">Para eliminación directa tiene que haber 1, 2, 4, 8 o 16 llaves (ahora hay '+(n/2)+
+   '). Agrega llaves y deja a alguien pasando directo, o usa grupos.</p><p><button type="button" id="t_addm">+ Agregar llave</button></p>'}
  else{var q=+$('t_cl').value||2;h='<p class="sub">Todos contra todos dentro de cada grupo'+(PV.formato==='grupos+eliminacion'?
   '; los '+q+' primeros de cada grupo pasan a la eliminatoria':'')+'.</p>';
   Object.keys(PV.orden).forEach(function(g){h+='<div class="duel"><b>Grupo '+esc(g)+'</b>'+PV.orden[g].map(function(x,i){return '<div class="score">'+sel(x,g+'|'+i,0)+'</div>'}).join('')+'</div>'})}
  v.innerHTML=h;
- [].forEach.call(v.querySelectorAll('select'),function(s){s.onchange=function(){swap(s.getAttribute('data-k'),s.value)}})}
+ [].forEach.call(v.querySelectorAll('select'),function(s){s.onchange=function(){swap(s.getAttribute('data-k'),s.value)}});
+ var am=$('t_addm');if(am)am.onclick=function(){PV.orden.push('','');draw()};
+ [].forEach.call(v.querySelectorAll('[data-del]'),function(x){x.onclick=function(){PV.orden.splice(+x.getAttribute('data-del'),2);draw()}})}
 function cell(k){if(PV.formato==='eliminacion')return [PV.orden,+k];var p=k.split('|');return [PV.orden[p[0]],+p[1]]}
 function keys(){if(PV.formato==='eliminacion')return PV.orden.map(function(_,i){return String(i)});
  var r=[];Object.keys(PV.orden).forEach(function(g){PV.orden[g].forEach(function(_,i){r.push(g+'|'+i)})});return r}
@@ -2497,9 +2502,9 @@ i[0].oninput=function(){check();drop()};i[1].oninput=function(){check();drop()};
 tr.querySelector('button').onclick=function(){tr.remove();num();drop()};num();check();drop()}
 function clear(){while(tab.rows.length>1)tab.deleteRow(1)}
 var HEAD=/^(participantes?|jugador(es)?|personajes?|jugadorpersonaje|jugadoresypersonajes|nombres?|torneo)$/;
-function parse(text){var out=[];text.split(/\n/).forEach(function(line){
- line=line.replace(/[|_*•·~"“”]+/g,' ').replace(/^\s*\d+\s*[.)\-:°º]?\s*/,'').trim();
- if((line.match(/[a-zA-ZáéíóúÁÉÍÓÚñÑ]/g)||[]).length<2||HEAD.test(nz(line)))return;
+function clean(line){return line.replace(/[|_*•·~"“”]+/g,' ').replace(/^\s*\d+\s*[.)\-:°º]?\s*/,'').trim()}
+function one(line){line=clean(line);
+ if((line.match(/[a-zA-ZáéíóúÁÉÍÓÚñÑ]/g)||[]).length<2||HEAD.test(nz(line)))return null;
  var parts=line.split(/\s*(?:[-–—:=>\/()\[\]]|\t|\s{2,}|\bcon\b|\busa\b)\s*/i).filter(function(p){return /[a-z]/i.test(p)});
  var j='',c='';
  if(parts.length>=2){var bi=-1,bs=0;parts.forEach(function(q,k){var r=best(q,CH,1)[1];if(r>bs){bs=r;bi=k}});
@@ -2508,7 +2513,27 @@ function parse(text){var out=[];text.split(/\n/).forEach(function(line){
   if(bsc>=0.75){c=bm;j=w.slice(0,-bk).join(' ')}else j=line}
  var bp=best(j,PL);if(bp[1]>=0.8)j=bp[0];
  if(c&&CH.indexOf(c)<0){var bc=best(c,CH,1);if(bc[1]>=0.6)c=bc[0]}
- j=j.trim();if(j)out.push([j,c.trim()])});return out}
+ j=j.trim();return j?[j,c.trim()]:null}
+function parse(text){var out=[];text.split(/\n/).forEach(function(l){var r=one(l);if(r)out.push(r)});return out}
+var VS=/\s+(?:vs\.?|v\/s|versus|contra)\s+/i,BYEW=/\b(pasa directo|pase directo|bye|libre|descansa|sin rival)\b/i,
+ SKIP=/^(llaves?|ronda|octavos|cuartos|semifinal(es)?|final|torneo|enfrentamientos|partidos|fase)\b/i;
+function seg(x){x=clean(x);if(!x||BYEW.test(x)&&x.replace(BYEW,'').replace(/[^a-z]/gi,'').length<2)return null;return one(x)}
+function parseMatches(text){var pairs=[],groups={},g=null,loose=null,join=false;
+ text.split(/\n/).forEach(function(raw){var line=clean(raw);if(!line)return;
+  var gm=line.match(/^grupo\s*([a-z0-9]{1,2})\b/i);if(gm){g=gm[1].toUpperCase();groups[g]=groups[g]||[];return}
+  if(/^(vs\.?|v\/s|versus|contra)$/i.test(line)){join=true;return}
+  if(VS.test(' '+line+' ')){var q=(' '+line+' ').split(VS),x=seg(q[0]),y=seg(q.slice(1).join(' '));
+   if(x||y)pairs.push([x,y]);loose=null;join=false;return}
+  if(BYEW.test(line)){var r0=one(line.replace(BYEW,' '));if(r0){pairs.push([r0,null]);loose=null}return}
+  if(SKIP.test(line))return;
+  var r=one(line);if(!r)return;
+  if(g){groups[g].push(r);return}
+  if(join&&loose){pairs.push([loose,r]);loose=null;join=false;return}
+  loose=r});
+ return {pairs:pairs,groups:groups}}
+function ocr(f,cb){st('Leyendo la imagen… (la primera vez tarda un poco más)');
+ loadTess(function(){prep(f,function(cv){Tesseract.recognize(cv,'eng').then(function(r){cb(r.data.text)})
+ .catch(function(e){st('No se pudo leer la imagen: '+e)})})})}
 function loadTess(cb){if(window.Tesseract)return cb();var s=document.createElement('script');
 s.src='https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';s.onload=cb;
 s.onerror=function(){st('No se pudo cargar el lector de imágenes: revisa tu conexión.')};document.head.appendChild(s)}
@@ -2518,18 +2543,33 @@ x.drawImage(img,0,0,cv.width,cv.height);var d=x.getImageData(0,0,cv.width,cv.hei
 for(i=0;i<p.length;i+=4){var g=.299*p[i]+.587*p[i+1]+.114*p[i+2];p[i]=p[i+1]=p[i+2]=g;sum+=g}
 if(sum/(p.length/4)<115){for(i=0;i<p.length;i+=4){p[i]=p[i+1]=p[i+2]=255-p[i]}}
 x.putImageData(d,0,0);cb(cv)};img.onerror=function(){st('No se pudo abrir esa imagen.')};img.src=URL.createObjectURL(file)}
-$('t_img').onchange=function(){var f=this.files[0];if(!f)return;st('Leyendo la imagen… (la primera vez tarda un poco más)');
- loadTess(function(){prep(f,function(cv){Tesseract.recognize(cv,'eng').then(function(r){var rows=parse(r.data.text);
+$('t_img').onchange=function(){var f=this.files[0];if(!f)return;ocr(f,function(text){var rows=parse(text);
   if(!rows.length){st('No pude leer nombres en la imagen. Agrégalos a mano con «+ Agregar participante».');return}
   clear();rows.forEach(function(x){row(x[0],x[1])});
-  st('Leí '+rows.length+' participantes. Revisa y corrige lo que haga falta: en rojo, personajes que no reconozco; en amarillo, jugadores nuevos.')
- }).catch(function(e){st('No se pudo leer la imagen: '+e)})})})};
+  st('Leí '+rows.length+' participantes. Revisa y corrige lo que haga falta: en rojo, personajes que no reconozco; en amarillo, jugadores nuevos.')})};
+$('t_img2').onchange=function(){var f=this.files[0];if(!f)return;ocr(f,function(text){var m=parseMatches(text);
+  var gk=Object.keys(m.groups).filter(function(k){return m.groups[k].length}),people=[],seen={};
+  function add(r){if(!r)return '';var k=nz(r[0]);if(!seen[k]){seen[k]=r[0];people.push(r)}return seen[k]}
+  var orden;
+  if(gk.length){orden={};gk.forEach(function(k){orden[k]=m.groups[k].map(add)})}
+  else if(m.pairs.length){orden=[];m.pairs.forEach(function(q){orden.push(add(q[0]),add(q[1]))})}
+  else{st('No pude leer enfrentamientos en la imagen. Prueba con una imagen más clara (un enfrentamiento por línea, por ejemplo «Luisy - Yugi vs Lucius - Kaiba»).');return}
+  clear();people.forEach(function(r){row(r[0],r[1])});
+  if(gk.length){if($('t_fmt').value.indexOf('grupos')<0)$('t_fmt').value='grupos';$('t_ng').value=gk.length}
+  else $('t_fmt').value='eliminacion';
+  fmt();
+  var pc={};people.forEach(function(r){if(r[1])pc[r[0]]=r[1]});
+  PV={formato:$('t_fmt').value,orden:orden,jugadores:people.map(function(r){return r[0]}),personajes:pc};draw();
+  st('Leí '+people.length+' participantes y '+(gk.length?gk.length+' grupos':(orden.length/2)+' llaves')+
+   '. Revisa los nombres y los enfrentamientos, y corrige lo que haga falta.')})};
 $('t_add').onclick=function(){row('','')};
 function fmt(){var v=$('t_fmt').value;$('t_gr').hidden=v.indexOf('grupos')<0;$('t_kol').hidden=v!=='grupos+eliminacion'}
 $('t_fmt').onchange=function(){fmt();drop()};fmt();$('t_ng').oninput=drop;
 $('nt').onsubmit=function(){var d=payload();
  if(d.participantes.length<2){st('Hacen falta al menos 2 participantes.');return false}
- if(PV&&PV.formato===d.formato&&PV.formato!=='liga')d.orden=PV.orden;
+ if(PV&&PV.formato===d.formato&&PV.formato!=='liga'){var n=PV.orden.length;
+  if(PV.formato==='eliminacion'&&(n<2||(n&(n-1)))){st('Para eliminación directa tiene que haber 1, 2, 4, 8 o 16 llaves.');return false}
+  d.orden=PV.orden}
  $('datos').value=JSON.stringify(d);return true};
 })();
 """
@@ -2564,7 +2604,8 @@ Con «Ver enfrentamientos» ves quién juega contra quién y puedes cambiarlo a 
 <div id="t_gr" hidden><label>Cantidad de grupos (vacío = uno cada 4 jugadores)<input type="number" id="t_ng" min="1" max="16"></label>
 <label>Clasifican por grupo<input type="number" id="t_cl" min="1" value="2"></label>
 <label id="t_kol">Inicio de la eliminatoria<input type="date" id="t_ko"></label></div>
-<label>📷 Imagen con los participantes y sus personajes<input type="file" id="t_img" accept="image/*"></label>
+<label>📷 Imagen con los participantes y sus personajes (los enfrentamientos se arman solos)<input type="file" id="t_img" accept="image/*"></label>
+<label>📷 Imagen con los enfrentamientos ya armados (por ejemplo «Luisy - Yugi vs Lucius - Kaiba», o «Grupo A» con sus jugadores)<input type="file" id="t_img2" accept="image/*"></label>
 <p id="t_st" class="muted"></p>
 <table id="t_tab"><tr><th>#</th><th>Jugador</th><th>Personaje</th><th></th></tr></table>
 <p><button type="button" id="t_add">+ Agregar participante</button></p>
@@ -2652,10 +2693,12 @@ def manual_order(fmt, names, order, amap):
     want = {n.lower() for n in names}
     if fmt == "eliminacion":
         slots = [canon(str(x).strip(), amap) if str(x).strip() else "" for x in (order or [])]
-        size = len(seeded_slots(list(names)))
+        size = len(slots)
         got = [x.lower() for x in slots if x]
-        if len(slots) != size or len(got) != len(set(got)) or set(got) != want:
-            return None, "⚠ La vista previa no coincide con los participantes: vuelve a tocar «Ver enfrentamientos»."
+        if len(got) != len(set(got)) or set(got) != want:
+            return None, "⚠ Los enfrentamientos no coinciden con los participantes: revisa que cada jugador esté una sola vez."
+        if size < 2 or size & (size - 1):
+            return None, "⚠ En eliminación directa tiene que haber 1, 2, 4, 8 o 16 llaves."
         if any(not slots[i] and not slots[i + 1] for i in range(0, size, 2)):
             return None, "⚠ Hay una llave sin ningún jugador: pon a alguien en ella."
         return {"participantes": slots}, None
@@ -2665,7 +2708,7 @@ def manual_order(fmt, names, order, amap):
         groups = {str(k)[:3]: [canon(str(x).strip(), amap) for x in v if str(x).strip()] for k, v in order.items()}
         got = [x.lower() for v in groups.values() for x in v]
         if len(got) != len(set(got)) or set(got) != want:
-            return None, "⚠ La vista previa no coincide con los participantes: vuelve a tocar «Ver enfrentamientos»."
+            return None, "⚠ Los grupos no coinciden con los participantes: revisa que cada jugador esté una sola vez."
         if any(len(v) < 2 for v in groups.values()):
             return None, "⚠ Cada grupo necesita al menos 2 jugadores."
         return {"grupos": groups}, None

@@ -1,5 +1,5 @@
 {
- "_ayuda": "Tier de cada personaje del ranking. Los puntos iniciales de cada tier están en 'puntos'. Un personaje que no esté en la lista usa 'por_defecto'.",
+ "_ayuda": "Tier de cada personaje del ranking. Los puntos iniciales de cada tier están en 'puntos'. Un personaje que no esté en la lista usa 'por_defecto' (D: los personajes nuevos sin rango van a D).",
  "puntos": {
   "SSS": 1800,
   "SS": 1700,
@@ -10,7 +10,7 @@
   "C": 1400,
   "D": 1300
  },
- "por_defecto": "B",
+ "por_defecto": "D",
  "personajes": {
   "Atem": "SSS",
   "Yugi": "SSS",
