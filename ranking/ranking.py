@@ -62,7 +62,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.29"
+VERSION = "3.30"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -1275,6 +1275,8 @@ def bracket(t, seeds):
                 ov = score_override(t, a, b)
                 if ov and score_ok(ov[0], ov[1], need, winner, a, b):  # marcador corregido por el admin
                     wa, wb = ov
+                    if winner is None:
+                        winner = a if wa >= need else (b if wb >= need else None)
             matches.append({"a": a, "b": b, "wa": wa, "wb": wb, "winner": winner})
             nxt.append(winner)
         rounds.append(matches)
@@ -1295,11 +1297,12 @@ def score_override(t, a, b):
 
 
 def score_ok(wa, wb, need, winner, a, b):
-    """El marcador puesto a mano no puede cambiar quién gana la llave ni dar una victoria que no hubo."""
-    if min(wa, wb) < 0:
+    """El marcador puesto a mano no puede cambiar quién gana la llave según sus duelos. Si la llave todavía no
+    tiene ganador (p. ej. sus duelos no se detectaron), sí se puede poner el resultado final."""
+    if min(wa, wb) < 0 or wa > need or wb > need or (wa == need and wb == need):
         return False
     if winner is None:
-        return wa < need and wb < need
+        return True
     if winner == a:
         return wa == need and wb < need
     return wb == need and wa < need
@@ -2733,7 +2736,9 @@ Con «Ver enfrentamientos» ves quién juega contra quién y puedes cambiarlo a 
             rows.append(f'<details class="tours"><summary>{html.escape(t["name"])} · al mejor de {t["bo"]}</summary>'
                         + "".join(items) + "</details>")
     scores = ('<h2>Marcadores de las llaves</h2><p class="sub">Corrige el marcador de una llave (por ejemplo 2-1 en vez de '
-              '2-0). No cambia quién gana: para eso corrige sus duelos más abajo.</p>' + "".join(rows)) if rows else ""
+              '2-0). Si la llave todavía no tiene ganador (por ejemplo, porque sus duelos no se detectaron), puedes poner '
+              'el resultado final. Si ya tiene ganador por sus duelos, el marcador no puede cambiarlo: para eso corrige '
+              'sus duelos más abajo.</p>' + "".join(rows)) if rows else ""
     return form + made + scores
 
 
@@ -2899,8 +2904,7 @@ def admin_set_score(f, form, remove):
         if winner:
             return (f"⚠ Ese marcador cambia quién gana. {winner} tiene que quedar con {need} y el otro con menos "
                     f"de {need}. Para cambiar al ganador, corrige sus duelos.")
-        return (f"⚠ Esa llave todavía no tiene ganador: ninguno puede llegar a {need}. Para darle la victoria a "
-                "alguien, corrige sus duelos.")
+        return f"⚠ Revisa el marcador: es al mejor de {t['bo']}, así que el ganador llega a {need} y el otro queda con menos."
     with db_lock, db() as con:
         con.execute("delete from tour_scores where tid=? and a=? and b=?", (tid, b, a))
         con.execute("insert or replace into tour_scores(tid, a, b, wa, wb) values(?,?,?,?,?)", (tid, a, b, wa, wb))
