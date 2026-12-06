@@ -62,7 +62,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.31"
+VERSION = "3.32"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -2742,9 +2742,33 @@ Con «Ver enfrentamientos» ves quién juega contra quién y puedes cambiarlo a 
         return (f'<details><summary class="muted">Personajes de los participantes</summary><form method="post" action="/admin">'
                 f'<input type="hidden" name="f" value="{html.escape(t["id"])}">{rows_}'
                 f'<button name="a" value="tour_chars">Guardar personajes</button></form></details>')
+    def add_form(t):
+        """Agregar a alguien que se animó tarde."""
+        if time.time() >= t["end"]:
+            return ""
+        head = '<details><summary class="muted">➕ Agregar participante</summary>'
+        extra = ""
+        if t["format"] == "eliminacion":
+            libres = free_slots(t)
+            if not libres:
+                return (head + '<p class="muted">No hay lugares libres: todas las llaves de la primera ronda ya tienen '
+                        'sus 2 jugadores (o los que pasaban directo ya jugaron la siguiente ronda).</p></details>')
+            extra = ('<label>Contra quién juega (le tocaba pase directo)<select name="lugar">' + "".join(
+                f'<option value="{i}">{html.escape(r)}</option>' for i, r in libres) + '</select></label>')
+        elif t["format"] in ("grupos", "grupos+eliminacion"):
+            if t["ko_start"] and time.time() >= t["ko_start"]:
+                return ""
+            gs = sorted(t["groups"].items(), key=lambda x: (len(x[1]), x[0]))
+            extra = ('<label>Grupo<select name="grupo">' + "".join(
+                f'<option value="{html.escape(g)}">Grupo {html.escape(g)} ({len(m)} jugadores)</option>'
+                for g, m in gs) + '</select></label>')
+        return (head + f'<form class="nt" method="post" action="/admin"><input type="hidden" name="f" '
+                f'value="{html.escape(t["id"])}"><label>Jugador<input name="jugador" list="l_pl" required maxlength="30">'
+                f'</label><label>Personaje<input name="personaje" list="l_ch" maxlength="60"></label>{extra}'
+                f'<button name="a" value="tour_add">Agregar al torneo</button></form></details>')
     made = "".join(
         f'<div class="duel"><a href="/torneo{q(id=t["id"])}"><b>{html.escape(t["name"])}</b></a>'
-        f'<div class="muted">{html.escape(tour_summary(t))}</div>{chars_form(t)}<form method="post" action="/admin" '
+        f'<div class="muted">{html.escape(tour_summary(t))}</div>{add_form(t)}{chars_form(t)}<form method="post" action="/admin" '
         f'onsubmit="return confirm(\'¿Borrar este torneo?\')"><input type="hidden" name="f" value="{html.escape(t["id"])}">'
         f'<button class="r" name="a" value="borrar_torneo">Borrar torneo</button></form></div>' for t in mine)
     made = f"<h2>Torneos creados aquí</h2>{made}" if made else ""
@@ -3007,6 +3031,81 @@ para su nombre principal, que es el que se ve en la tabla y en los torneos.</p>
 <input name="main" list="l_pl" placeholder="Jugador (el nombre que se ve)" required maxlength="30">
 <input name="nick" placeholder="Otro nick" required maxlength="40"><button>Agregar</button></form>
 {lst or '<p class="muted">Todavía no hay nicks anotados.</p>'}{sug}"""
+
+
+def free_slots(t):
+    """Eliminación directa: lugares libres de la primera ronda donde puede entrar alguien que llega tarde.
+    Devuelve [(índice del lugar, rival que tenía pase directo)], solo si ese rival todavía no jugó la 2.ª ronda."""
+    if t["format"] != "eliminacion":
+        return []
+    seeds = list(t["seeds"])
+    size = 1
+    while size < max(2, len(seeds)):
+        size *= 2
+    seeds += [BYE] * (size - len(seeds))
+    rounds = t.get("bracket") or []
+    r2 = rounds[1] if len(rounds) > 1 else []
+    out = []
+    for i, u in enumerate(seeds):
+        rival = seeds[i ^ 1]
+        if u != BYE or rival == BYE:
+            continue
+        if any(rival in (m["a"], m["b"]) and (m["wa"] or m["wb"]) for m in r2):
+            continue  # ya empezó a jugar la siguiente ronda
+        out.append((i, rival))
+    return out
+
+
+def admin_tour_add(tid, form):
+    """Agrega un participante a un torneo que ya empezó (alguien que se animó tarde)."""
+    g1 = lambda k: (form.get(k) or [""])[0].strip()
+    amap = alias_map()
+    name = pname(g1("jugador")[:30], amap)
+    char = g1("personaje")[:60]
+    if not name:
+        return "⚠ Escribe el nombre del nuevo participante."
+    _p, _c, tours = stats(load_duels())
+    info = next((x for x in tours if x["id"] == tid and x["admin"]), None)
+    if not info:
+        return "⚠ No encontré ese torneo."
+    if name.lower() in info["players"]:
+        return f"⚠ {name} ya está en el torneo."
+    if time.time() >= info["end"]:
+        return "⚠ Ese torneo ya terminó."
+    with db_lock, db() as con:
+        row = con.execute("select data from admin_tours where tid=?", (tid,)).fetchone()
+        if not row:
+            return "⚠ No encontré ese torneo."
+        t = json.loads(row[0])
+        fmt = norm_format(t.get("formato"))
+        where = ""
+        if fmt == "eliminacion":
+            libres = dict(free_slots(info))
+            try:
+                i = int(g1("lugar"))
+            except ValueError:
+                i = -1
+            if i not in libres:
+                return "⚠ Ese lugar ya no está libre: vuelve a abrir la página y elige otro."
+            slots = list(t.get("participantes") or [])
+            slots += [""] * (i + 1 - len(slots))
+            slots[i] = name
+            t["participantes"] = slots
+            where = f" Juega contra {libres[i]}."
+        elif fmt in ("grupos", "grupos+eliminacion"):
+            if info["ko_start"] and time.time() >= info["ko_start"]:
+                return "⚠ La fase de grupos ya terminó: ya no se puede agregar a nadie."
+            g = g1("grupo")
+            if g not in (t.get("grupos") or {}):
+                return "⚠ Elige el grupo."
+            t["grupos"][g].append(name)
+            where = f" Está en el grupo {g}."
+        else:
+            t.setdefault("participantes", []).append(name)
+        if char:
+            t.setdefault("personajes", {})[name] = char
+        con.execute("update admin_tours set data=? where tid=?", (json.dumps(t, ensure_ascii=False), tid))
+    return f"✅ {name} entró al torneo «{t.get('nombre')}».{where}"
 
 
 def admin_tour_chars(tid, form):
@@ -3354,6 +3453,8 @@ class Handler(BaseHTTPRequestHandler):
             msg, anchor = admin_set_score(f, form, a == "quitar_marcador"), "#torneos"
         elif a == "tour_chars" and f:
             msg, anchor = admin_tour_chars(f, form), "#torneos"
+        elif a == "tour_add" and f:
+            msg, anchor = admin_tour_add(f, form), "#torneos"
         elif a == "nick_add":
             msg, anchor = admin_add_nick((form.get("main") or [""])[0], (form.get("nick") or [""])[0]), "#nicks"
         elif a == "nick_del" and f:
