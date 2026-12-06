@@ -62,7 +62,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.26"
+VERSION = "3.27"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -1022,7 +1022,10 @@ def stats(duels, start=None, end=None):
         everyone = set(keys[0]) | set(keys[1])
         sides = [frozenset(keys[0]), frozenset(keys[1])]
         if d["file"] in forced:  # elegido a mano por el admin
-            d["tour"] = next((t for t in tours if t["id"] == forced[d["file"]]), None)
+            ft = next((t for t in tours if t["id"] == forced[d["file"]]), None)
+            if ft and not (sides[0] in ft["unit_of"] and sides[1] in ft["unit_of"]):
+                ft, d["tour_bad"] = None, True  # esos jugadores no están anotados en ese torneo
+            d["tour"] = ft
             d["tour_manual"] = True
         else:
             d["tour"] = next((t for t in tours if t["start"] <= d["ts"] < t["end"]
@@ -2840,7 +2843,11 @@ def render_admin(params=None):
         )
         cur = d.get("tour")
         tnote = (f'🏆 {html.escape(cur["name"])}' if cur else "Fuera de torneo") + (" (elegido a mano)" if d.get("tour_manual") else " (automático)")
-        opts = [t for t in choosable] + ([cur] if cur and cur not in choosable else [])
+        if d.get("tour_bad"):
+            tnote = "Fuera de torneo (el torneo elegido no tiene anotados a estos jugadores)"
+        sides = [frozenset(n.lower() for n in d["team" + str(x)]) for x in (0, 1)]
+        opts = [t for t in choosable if sides[0] in t["unit_of"] and sides[1] in t["unit_of"] and t is not cur]
+        opts += [cur] if cur else []
         sel = (f'<option value="auto">Automático</option><option value="none"'
                f'{" selected" if d.get("tour_manual") and not cur else ""}>No es de torneo</option>'
                + "".join(f'<option value="{html.escape(t["id"])}"{" selected" if d.get("tour_manual") and cur is t else ""}>'
