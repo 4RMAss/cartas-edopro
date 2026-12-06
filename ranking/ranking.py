@@ -62,7 +62,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.28"
+VERSION = "3.29"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -847,6 +847,24 @@ def load_tour_duels():
         return {}
 
 
+def char_key(x):
+    x = (x or "").lower().strip()
+    manga = bool(re.search(r"(\(manga\)|\smanga|\sm)$", x))
+    x = re.sub(r"\s*(\(manga\)|\(anime\)|manga|anime|\sm|\sa)$", "", x)
+    return re.sub(r"[^a-z0-9]", "", x), manga
+
+
+def char_match(want, got):
+    """«Chazz A» = Chazz, «Jack M» = Jack Atlas (Manga), «Howard x Mill» = Howard X Miller, «Jesee» = Jesse."""
+    import difflib
+    (a, ma), (b, mb) = char_key(want), char_key(got)
+    if not a or not b or ma != mb:
+        return False
+    if a == b or (min(len(a), len(b)) >= 4 and (a.startswith(b) or b.startswith(a))):
+        return True
+    return difflib.SequenceMatcher(None, a, b).ratio() >= 0.8
+
+
 def chars_ok(t, d):
     """En los torneos con personaje anotado para cada jugador, el duelo cuenta solo si cada uno usó el suyo."""
     pc = t.get("pchars") or {}
@@ -858,9 +876,51 @@ def chars_ok(t, d):
             if not want:
                 continue
             got = d["chars"][s][i][0] if i < len(d["chars"][s]) else None
-            if not got or got.lower() != want.lower():
+            if not got or not char_match(want, got):
                 return False
     return True
+
+
+def tour_reasons(d, choosable):
+    """Por qué un duelo no cuenta para los torneos donde está anotado alguno de sus jugadores (para /admin)."""
+    out = []
+    sides = [frozenset(n.lower() for n in d["team" + str(x)]) for x in (0, 1)]
+    for t in choosable:
+        ins = [sides[0] in t["unit_of"], sides[1] in t["unit_of"]]
+        if not any(ins):
+            continue
+        name = html.escape(t["name"])
+        if all(ins):
+            why = []
+            if d.get("test") or d.get("disconnect") or d.get("annulled") or d.get("self"):
+                why.append("este duelo no cuenta para el ranking (prueba, desconexión o anulado)")
+            elif not t["start"] <= d["ts"] < t["end"]:
+                why.append("se jugó fuera de las fechas del torneo")
+            else:
+                for x in (0, 1):
+                    for i, n in enumerate(d["team" + str(x)]):
+                        want = (t.get("pchars") or {}).get(n.lower())
+                        got = d["chars"][x][i][0] if i < len(d["chars"][x]) else None
+                        if want and not (got and char_match(want, got)):
+                            why.append(f"{html.escape(n)} está anotado con «{html.escape(want)}» pero jugó con "
+                                       f"«{html.escape(got)}»" if got else
+                                       f"{html.escape(n)} está anotado con «{html.escape(want)}» y no reconozco su deck")
+            if why:
+                out.append(f'<div class="muted">No cuenta para «{name}»: {"; ".join(why)}. Si igual quieres que cuente, '
+                           f'elígelo en el menú de abajo.</div>')
+            continue
+        miss = d["team0"] if not ins[0] else d["team1"]
+        if len(miss) != 1:
+            out.append(f'<div class="muted">No cuenta para «{name}»: {html.escape(" & ".join(miss))} no está anotado.</div>')
+            continue
+        known = {n.lower() for x in (0, 1) for n in d["team" + str(x)]}
+        opts = "".join(f'<option value="{html.escape(p)}">{html.escape(p)}</option>' for p in t["everyone"]
+                       if p.lower() not in known)
+        out.append(f'<form class="score" method="post" action="/admin"><input type="hidden" name="a" value="nick_add">'
+                   f'<input type="hidden" name="nick" value="{html.escape(miss[0])}"><span class="muted">No cuenta para '
+                   f'«{name}»: «{html.escape(miss[0])}» no está anotado. ¿Quién es en el torneo?</span>'
+                   f'<select name="main">{opts}</select><button>Es él</button></form>')
+    return "".join(out)
 
 
 def tournaments_info():
@@ -2634,9 +2694,18 @@ Con «Ver enfrentamientos» ves quién juega contra quién y puedes cambiarlo a 
 <p><button>✅ Crear torneo</button></p></form>
 {dl("l_pl", players)}{dl("l_ch", chars)}{dl("l_cat", cats)}<script>{js}</script>"""
     mine = [t for t in tours if t["admin"]]
+
+    def chars_form(t):
+        rows_ = "".join(
+            f'<div class="score"><span>{html.escape(p)}</span><input type="hidden" name="n{i}" value="{html.escape(p)}">'
+            f'<input name="c{i}" list="l_ch" maxlength="60" value="{html.escape(t["pchars"].get(p.lower(), ""))}"></div>'
+            for i, p in enumerate(t["everyone"]))
+        return (f'<details><summary class="muted">Personajes de los participantes</summary><form method="post" action="/admin">'
+                f'<input type="hidden" name="f" value="{html.escape(t["id"])}">{rows_}'
+                f'<button name="a" value="tour_chars">Guardar personajes</button></form></details>')
     made = "".join(
         f'<div class="duel"><a href="/torneo{q(id=t["id"])}"><b>{html.escape(t["name"])}</b></a>'
-        f'<div class="muted">{html.escape(tour_summary(t))}</div><form method="post" action="/admin" '
+        f'<div class="muted">{html.escape(tour_summary(t))}</div>{chars_form(t)}<form method="post" action="/admin" '
         f'onsubmit="return confirm(\'¿Borrar este torneo?\')"><input type="hidden" name="f" value="{html.escape(t["id"])}">'
         f'<button class="r" name="a" value="borrar_torneo">Borrar torneo</button></form></div>' for t in mine)
     made = f"<h2>Torneos creados aquí</h2>{made}" if made else ""
@@ -2892,6 +2961,24 @@ para su nombre principal, que es el que se ve en la tabla y en los torneos.</p>
 {lst or '<p class="muted">Todavía no hay nicks anotados.</p>'}{sug}"""
 
 
+def admin_tour_chars(tid, form):
+    with db_lock, db() as con:
+        row = con.execute("select data from admin_tours where tid=?", (tid,)).fetchone()
+        if not row:
+            return "⚠ No encontré ese torneo."
+        t = json.loads(row[0])
+        pc = {}
+        for k in form:
+            if k.startswith("n") and k[1:].isdigit():
+                n = form[k][0].strip()
+                c = (form.get("c" + k[1:]) or [""])[0].strip()[:60]
+                if n and c:
+                    pc[n] = c
+        t["personajes"] = pc
+        con.execute("update admin_tours set data=? where tid=?", (json.dumps(t, ensure_ascii=False), tid))
+    return "✅ Personajes guardados."
+
+
 def admin_add_nick(main, nick):
     main, nick = main.strip()[:30], nick.strip()[:40]
     if not main or not nick:
@@ -2946,6 +3033,8 @@ def render_admin(params=None):
         tform = (f'<form method="post" action="/admin" class="score"><input type="hidden" name="f" value="{fid}">'
                  f'<span class="muted">Torneo: {tnote}</span><select name="tid">{sel}</select>'
                  f'<button name="a" value="torneo_duelo">Guardar</button></form>')
+        if not cur:
+            tform = tour_reasons(d, choosable) + tform
         items.append(f'<div class="{cls}"><div class="muted">{state}</div>{duel_line(d)}'
                      f'<form method="post" action="/admin"><input type="hidden" name="f" value="{fid}">{buttons}</form>{tform}</div>')
     signs = []
@@ -3215,6 +3304,8 @@ class Handler(BaseHTTPRequestHandler):
             msg, anchor = "✅ Torneo borrado.", "#torneos"
         elif a in ("marcador", "quitar_marcador") and f.count("|") == 2:
             msg, anchor = admin_set_score(f, form, a == "quitar_marcador"), "#torneos"
+        elif a == "tour_chars" and f:
+            msg, anchor = admin_tour_chars(f, form), "#torneos"
         elif a == "nick_add":
             msg, anchor = admin_add_nick((form.get("main") or [""])[0], (form.get("nick") or [""])[0]), "#nicks"
         elif a == "nick_del" and f:
