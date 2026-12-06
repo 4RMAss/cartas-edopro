@@ -62,7 +62,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.32"
+VERSION = "3.33"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -882,11 +882,46 @@ def load_tour_duels():
         return {}
 
 
+_CHAR_ALIAS = {"mtime": None, "map": {}}
+
+
+def char_alias(name):
+    """Nombre del personaje según los alias de tiers.json (p. ej. «Astro» -> «Aster»)."""
+    n = str(name or "").strip()
+    try:
+        mt = os.path.getmtime(TIERS)
+    except OSError:
+        mt = None
+    if mt != _CHAR_ALIAS["mtime"]:
+        _CHAR_ALIAS.update(mtime=mt, map={str(k).strip().lower(): str(v).strip()
+                                          for k, v in (load_json(TIERS, {}).get("alias") or {}).items()})
+    al = _CHAR_ALIAS["map"]
+    m = re.match(r"(.*?)(\s*(?:\(manga\)|\(anime\)|manga|anime|\sm|\sa))?$", n, re.I)
+    base, suf = (m.group(1), m.group(2) or "") if m else (n, "")
+    return al[base.lower()] + suf if base.lower() in al else n
+
+
 def char_key(x):
-    x = (x or "").lower().strip()
+    x = char_alias(x).lower().strip()
     manga = bool(re.search(r"(\(manga\)|\smanga|\sm)$", x))
     x = re.sub(r"\s*(\(manga\)|\(anime\)|manga|anime|\sm|\sa)$", "", x)
     return re.sub(r"[^a-z0-9]", "", x), manga
+
+
+_KNOWN_CHARS = {"t": 0, "keys": set()}
+
+
+def known_char_keys():
+    """Personajes que existen (los de los decks y los de tiers.json), como los compara char_key."""
+    if time.time() - _KNOWN_CHARS["t"] > 60:
+        try:
+            with CHAR.lock:
+                names = {c for c, _k in CHAR.decks}
+        except Exception:
+            names = set()
+        names |= set((load_json(TIERS, {}).get("personajes") or {}).keys())
+        _KNOWN_CHARS.update(t=time.time(), keys={char_key(n)[0] for n in names if n})
+    return _KNOWN_CHARS["keys"]
 
 
 def char_match(want, got):
@@ -895,7 +930,11 @@ def char_match(want, got):
     (a, ma), (b, mb) = char_key(want), char_key(got)
     if not a or not b or ma != mb:
         return False
-    if a == b or (min(len(a), len(b)) >= 4 and (a.startswith(b) or b.startswith(a))):
+    if a == b:
+        return True
+    if a in known_char_keys():  # nombre exacto de un personaje: no se confunde con otro parecido (Aster ≠ Alister)
+        return False
+    if (min(len(a), len(b)) >= 4 and (a.startswith(b) or b.startswith(a))):
         return True
     return difflib.SequenceMatcher(None, a, b).ratio() >= 0.8
 
@@ -1016,7 +1055,7 @@ def tournaments_info():
                 "signups": signups,
                 "bo": max(1, int(t.get("al_mejor_de") or 1)),
                 "admin": bool(t.get("_admin")),
-                "pchars": {pname(str(k), amap).lower(): str(v) for k, v in (t.get("personajes") or {}).items() if v},
+                "pchars": {pname(str(k), amap).lower(): char_alias(v) for k, v in (t.get("personajes") or {}).items() if v},
                 "scores": {(pname(a, amap).lower(), pname(b, amap).lower()): v
                            for (a, b), v in scores.get(tid, {}).items()},
             })
@@ -2810,7 +2849,7 @@ def tour_people(d):
         n = pname(str(p.get("jugador") or "").strip()[:30], amap)
         if n and n.lower() not in seen:
             seen.add(n.lower())
-            people.append((n, str(p.get("personaje") or "").strip()[:60]))
+            people.append((n, char_alias(str(p.get("personaje") or "").strip()[:60])))
     return people
 
 
@@ -3061,7 +3100,7 @@ def admin_tour_add(tid, form):
     g1 = lambda k: (form.get(k) or [""])[0].strip()
     amap = alias_map()
     name = pname(g1("jugador")[:30], amap)
-    char = g1("personaje")[:60]
+    char = char_alias(g1("personaje")[:60])
     if not name:
         return "⚠ Escribe el nombre del nuevo participante."
     _p, _c, tours = stats(load_duels())
@@ -3118,7 +3157,7 @@ def admin_tour_chars(tid, form):
         for k in form:
             if k.startswith("n") and k[1:].isdigit():
                 n = form[k][0].strip()
-                c = (form.get("c" + k[1:]) or [""])[0].strip()[:60]
+                c = char_alias((form.get("c" + k[1:]) or [""])[0].strip()[:60])
                 if n and c:
                     pc[n] = c
         t["personajes"] = pc
