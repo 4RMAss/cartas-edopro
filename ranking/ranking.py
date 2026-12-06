@@ -434,7 +434,7 @@ def alias_map():
             if str(n).strip():
                 out[str(n).strip().lower()] = main
     for k, (_nick, main) in list(NICKS.items()):
-        main = main.strip(NAME_JUNK) or main
+        main = main if main.lower() in known_names() else strip_signs(main)
         main = out.get(main.lower(), main)
         out.setdefault(main.lower(), main)
         out[k] = main
@@ -445,15 +445,37 @@ def canon(name, amap):
     return amap.get((name or "").strip().lower(), name)
 
 
-# signos que a veces quedan pegados al nombre al leer una imagen (p. ej. «+Chito» o «• Kiiro»)
-NAME_JUNK = "+-–—*•·●○◦▪■□►▸>»«~|\"'“”‘’`,.;:=#✓✔☐☑★☆ \t"
+def strip_signs(n):
+    """Quita los signos que a veces quedan pegados al nombre al leer una imagen (p. ej. «+Chito» o «• Kiiro»)."""
+    return re.sub(r"^[\W_]+|[\W_]+$", "", n) or n
+
+
+_KNOWN = {"t": 0, "names": set()}
+
+
+def known_names():
+    """Nombres con los que alguien jugó de verdad (en minúsculas): esos se dejan tal cual aunque tengan signos."""
+    if time.time() - _KNOWN["t"] > 60:
+        names = set()
+        try:  # solo lectura y sin db_lock (se usa también dentro de otras consultas)
+            con = sqlite3.connect(DB, timeout=30)
+            try:
+                for r in con.execute("select team0, team1 from duels"):
+                    for col in r:
+                        names.update(str(n).strip().lower() for n in json.loads(col or "[]"))
+            finally:
+                con.close()
+        except Exception:
+            pass
+        _KNOWN.update(t=time.time(), names=names)
+    return _KNOWN["names"]
 
 
 def pname(name, amap):
     """Nombre de un participante de torneo: sin signos sueltos al principio o al final y con los alias del ranking."""
     n = str(name or "").strip()
-    if n and n.lower() not in amap:
-        n = n.strip(NAME_JUNK) or n
+    if n and n.lower() not in amap and n.lower() not in known_names():
+        n = strip_signs(n)
     return canon(n, amap)
 
 
@@ -2610,7 +2632,7 @@ function one(line){line=clean(line);
   if(bsc>=0.75){c=bm;j=w.slice(0,-bk).join(' ')}else j=line}
  var bp=best(j,PL);if(bp[1]>=0.8)j=bp[0];
  if(c&&CH.indexOf(c)<0){var bc=best(c,CH,1);if(bc[1]>=0.6)c=bc[0]}
- j=j.replace(/^[\s+\-–—>.,;:=#']+|[\s+\-–—>.,;:=#']+$/g,'').trim();return j?[j,c.trim()]:null}
+ j=j.replace(/^[^0-9A-Za-zÀ-ÖØ-öø-ÿ]+|[^0-9A-Za-zÀ-ÖØ-öø-ÿ]+$/g,'').trim();return j?[j,c.trim()]:null}
 function parse(text){var out=[];text.split(/\n/).forEach(function(l){var r=one(l);if(r)out.push(r)});return out}
 var VS=/\s+(?:vs\.?|v\/s|versus|contra)\s+/i,BYEW=/\b(pasa directo|pase directo|bye|libre|descansa|sin rival)\b/i,
  SKIP=/^(llaves?|ronda|octavos|cuartos|semifinal(es)?|final|torneo|enfrentamientos|partidos|fase)\b/i;
@@ -2962,7 +2984,7 @@ def admin_nicks_html(allp):
             rows.setdefault(str(main), []).append((str(n), False))
     amap = alias_map()
     for _k, (nick, main) in sorted(NICKS.items()):
-        main = main.strip(NAME_JUNK) or main
+        main = main if main.lower() in known_names() else strip_signs(main)
         rows.setdefault(amap.get(main.lower(), main), []).append((nick, True))
     lst = "".join(
         f'<div class="score"><b>{html.escape(m)}</b>: ' + " · ".join(
