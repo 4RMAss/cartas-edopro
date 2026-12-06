@@ -62,7 +62,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.30"
+VERSION = "3.31"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -434,6 +434,7 @@ def alias_map():
             if str(n).strip():
                 out[str(n).strip().lower()] = main
     for k, (_nick, main) in list(NICKS.items()):
+        main = main.strip(NAME_JUNK) or main
         main = out.get(main.lower(), main)
         out.setdefault(main.lower(), main)
         out[k] = main
@@ -442,6 +443,18 @@ def alias_map():
 
 def canon(name, amap):
     return amap.get((name or "").strip().lower(), name)
+
+
+# signos que a veces quedan pegados al nombre al leer una imagen (p. ej. «+Chito» o «• Kiiro»)
+NAME_JUNK = "+-–—*•·●○◦▪■□►▸>»«~|\"'“”‘’`,.;:=#✓✔☐☑★☆ \t"
+
+
+def pname(name, amap):
+    """Nombre de un participante de torneo: sin signos sueltos al principio o al final y con los alias del ranking."""
+    n = str(name or "").strip()
+    if n and n.lower() not in amap:
+        n = n.strip(NAME_JUNK) or n
+    return canon(n, amap)
 
 
 # ---------------------------------------------------------------- base de datos
@@ -933,7 +946,7 @@ def tournaments_info():
             members_of = {}
 
             def unit(entry):
-                members = [canon(m, amap) for m in split_team(entry)]
+                members = [pname(m, amap) for m in split_team(entry)]
                 if not members:
                     return None
                 disp = "&".join(members)
@@ -972,7 +985,7 @@ def tournaments_info():
                 "qualify": max(1, int(t.get("clasifican") or 2)),
                 "ko_start": parse_day(ko) if ko else None,
                 "ko_txt": ko or "",
-                "champion": canon(str(t.get("campeon") or "").strip(), amap),
+                "champion": pname(str(t.get("campeon") or "").strip(), amap),
                 "bonus": float(t.get("bono_campeon") or 0),
                 "format": fmt,
                 "label": label,
@@ -981,8 +994,9 @@ def tournaments_info():
                 "signups": signups,
                 "bo": max(1, int(t.get("al_mejor_de") or 1)),
                 "admin": bool(t.get("_admin")),
-                "pchars": {canon(str(k), amap).lower(): str(v) for k, v in (t.get("personajes") or {}).items() if v},
-                "scores": scores.get(tid, {}),
+                "pchars": {pname(str(k), amap).lower(): str(v) for k, v in (t.get("personajes") or {}).items() if v},
+                "scores": {(pname(a, amap).lower(), pname(b, amap).lower()): v
+                           for (a, b), v in scores.get(tid, {}).items()},
             })
         except Exception as exc:
             print("Torneo mal escrito en torneos.json:", exc, flush=True)
@@ -2585,7 +2599,7 @@ i[0].oninput=function(){check();drop()};i[1].oninput=function(){check();drop()};
 tr.querySelector('button').onclick=function(){tr.remove();num();drop()};num();check();drop()}
 function clear(){while(tab.rows.length>1)tab.deleteRow(1)}
 var HEAD=/^(participantes?|jugador(es)?|personajes?|jugadorpersonaje|jugadoresypersonajes|nombres?|torneo)$/;
-function clean(line){return line.replace(/[|_*•·~"“”]+/g,' ').replace(/^\s*\d+\s*[.)\-:°º]?\s*/,'').trim()}
+function clean(line){return line.replace(/[|_*•·~"“”●○◦▪■□►▸»«✓✔☐☑★☆]+/g,' ').replace(/^[\s+\-–—>.,;:=#']+/,'').replace(/^\s*\d+(?:\s*[.)\-:°º]|\s)\s*/,'').replace(/^[\s+\-–—>.,;:=#']+/,'').trim()}
 function one(line){line=clean(line);
  if((line.match(/[a-zA-ZáéíóúÁÉÍÓÚñÑ]/g)||[]).length<2||HEAD.test(nz(line)))return null;
  var parts=line.split(/\s*(?:[-–—:=>\/()\[\]]|\t|\s{2,}|\bcon\b|\busa\b)\s*/i).filter(function(p){return /[a-z]/i.test(p)});
@@ -2596,7 +2610,7 @@ function one(line){line=clean(line);
   if(bsc>=0.75){c=bm;j=w.slice(0,-bk).join(' ')}else j=line}
  var bp=best(j,PL);if(bp[1]>=0.8)j=bp[0];
  if(c&&CH.indexOf(c)<0){var bc=best(c,CH,1);if(bc[1]>=0.6)c=bc[0]}
- j=j.trim();return j?[j,c.trim()]:null}
+ j=j.replace(/^[\s+\-–—>.,;:=#']+|[\s+\-–—>.,;:=#']+$/g,'').trim();return j?[j,c.trim()]:null}
 function parse(text){var out=[];text.split(/\n/).forEach(function(l){var r=one(l);if(r)out.push(r)});return out}
 var VS=/\s+(?:vs\.?|v\/s|versus|contra)\s+/i,BYEW=/\b(pasa directo|pase directo|bye|libre|descansa|sin rival)\b/i,
  SKIP=/^(llaves?|ronda|octavos|cuartos|semifinal(es)?|final|torneo|enfrentamientos|partidos|fase)\b/i;
@@ -2747,7 +2761,7 @@ def tour_people(d):
     amap = alias_map()
     seen, people = set(), []
     for p in d.get("participantes") or []:
-        n = canon(str(p.get("jugador") or "").strip()[:30], amap)
+        n = pname(str(p.get("jugador") or "").strip()[:30], amap)
         if n and n.lower() not in seen:
             seen.add(n.lower())
             people.append((n, str(p.get("personaje") or "").strip()[:60]))
@@ -2786,7 +2800,7 @@ def manual_order(fmt, names, order, amap):
     """Valida los enfrentamientos cambiados a mano en la vista previa. Devuelve (campos, error)."""
     want = {n.lower() for n in names}
     if fmt == "eliminacion":
-        slots = [canon(str(x).strip(), amap) if str(x).strip() else "" for x in (order or [])]
+        slots = [pname(str(x).strip(), amap) if str(x).strip() else "" for x in (order or [])]
         size = len(slots)
         got = [x.lower() for x in slots if x]
         if len(got) != len(set(got)) or set(got) != want:
@@ -2799,7 +2813,7 @@ def manual_order(fmt, names, order, amap):
     if fmt in ("grupos", "grupos+eliminacion"):
         if not isinstance(order, dict):
             return None, "⚠ La vista previa no coincide con los participantes: vuelve a tocar «Ver enfrentamientos»."
-        groups = {str(k)[:3]: [canon(str(x).strip(), amap) for x in v if str(x).strip()] for k, v in order.items()}
+        groups = {str(k)[:3]: [pname(str(x).strip(), amap) for x in v if str(x).strip()] for k, v in order.items()}
         got = [x.lower() for v in groups.values() for x in v]
         if len(got) != len(set(got)) or set(got) != want:
             return None, "⚠ Los grupos no coinciden con los participantes: revisa que cada jugador esté una sola vez."
@@ -2882,9 +2896,16 @@ def admin_create_tournament(raw):
 
 def admin_set_score(f, form, remove):
     tid, a, b = f.split("|", 2)
+    amap = alias_map()
+
+    def drop_old(con):  # el marcador de esta llave, también si se guardó con el nombre viejo (p. ej. «+chito»)
+        for r in con.execute("select a, b from tour_scores where tid=?", (tid,)).fetchall():
+            if {pname(r[0], amap).lower(), pname(r[1], amap).lower()} == {a, b}:
+                con.execute("delete from tour_scores where tid=? and a=? and b=?", (tid, r[0], r[1]))
+
     if remove:
         with db_lock, db() as con:
-            con.execute("delete from tour_scores where tid=? and ((a=? and b=?) or (a=? and b=?))", (tid, a, b, b, a))
+            drop_old(con)
         return "✅ Marcador quitado: vuelve a contar el de sus duelos."
     try:
         wa, wb = int((form.get("wa") or [""])[0]), int((form.get("wb") or [""])[0])
@@ -2906,7 +2927,7 @@ def admin_set_score(f, form, remove):
                     f"de {need}. Para cambiar al ganador, corrige sus duelos.")
         return f"⚠ Revisa el marcador: es al mejor de {t['bo']}, así que el ganador llega a {need} y el otro queda con menos."
     with db_lock, db() as con:
-        con.execute("delete from tour_scores where tid=? and a=? and b=?", (tid, b, a))
+        drop_old(con)
         con.execute("insert or replace into tour_scores(tid, a, b, wa, wb) values(?,?,?,?,?)", (tid, a, b, wa, wb))
     return f"✅ Marcador guardado: {m['a']} {wa} - {wb} {m['b']}."
 
@@ -2941,6 +2962,7 @@ def admin_nicks_html(allp):
             rows.setdefault(str(main), []).append((str(n), False))
     amap = alias_map()
     for _k, (nick, main) in sorted(NICKS.items()):
+        main = main.strip(NAME_JUNK) or main
         rows.setdefault(amap.get(main.lower(), main), []).append((nick, True))
     lst = "".join(
         f'<div class="score"><b>{html.escape(m)}</b>: ' + " · ".join(
@@ -2988,7 +3010,7 @@ def admin_add_nick(main, nick):
     if not main or not nick:
         return "⚠ Escribe el jugador y su otro nick."
     amap = alias_map()
-    main = amap.get(main.lower(), main)
+    main = pname(main, amap)
     if nick.lower() == main.lower():
         return "⚠ El nick es igual al nombre principal."
     json_mains = {str(m).lower(): str(m) for m in (load_json(ALIASES, {}).get("alias") or {})}
