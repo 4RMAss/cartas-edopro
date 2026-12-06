@@ -62,7 +62,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.27"
+VERSION = "3.28"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -410,8 +410,20 @@ NERF = Nerfs()
 
 
 # ---------------------------------------------------------------- nicknames de un mismo jugador
+NICKS = {}  # nicks agregados desde /admin: {nick en minúsculas: (nick, nombre principal)}
+
+
+def load_nicks():
+    global NICKS
+    try:
+        with db_lock, db() as con:
+            NICKS = {r[0].strip().lower(): (r[0].strip(), r[1].strip()) for r in con.execute("select nick, main from nicks")}
+    except Exception:
+        NICKS = {}
+
+
 def alias_map():
-    """{nick en minúsculas: nombre principal} según jugadores.json."""
+    """{nick en minúsculas: nombre principal} según jugadores.json y los nicks agregados desde /admin."""
     out = {}
     for main, nicks in (load_json(ALIASES, {}).get("alias") or {}).items():
         main = str(main).strip()
@@ -421,6 +433,10 @@ def alias_map():
         for n in nicks or []:
             if str(n).strip():
                 out[str(n).strip().lower()] = main
+    for k, (_nick, main) in list(NICKS.items()):
+        main = out.get(main.lower(), main)
+        out.setdefault(main.lower(), main)
+        out[k] = main
     return out
 
 
@@ -457,6 +473,7 @@ def init_db():
         con.execute("create table if not exists tour_scores(tid text, a text, b text, wa integer, wb integer, "
                     "primary key(tid, a, b))")
         con.execute("create table if not exists tour_duels(file text primary key, tid text)")
+        con.execute("create table if not exists nicks(nick text primary key, main text)")
 
 
 def scan_once():
@@ -2821,6 +2838,80 @@ def admin_set_score(f, form, remove):
     return f"✅ Marcador guardado: {m['a']} {wa} - {wb} {m['b']}."
 
 
+def nick_suggestions(allp):
+    """Nombres del ranking que se parecen mucho a otro (p. ej. «Chito» y «Chito_07:Eqpw»): quizás son el mismo."""
+    import difflib
+    mains = {str(m).lower() for m in (load_json(ALIASES, {}).get("alias") or {})} | {m.lower() for _n, m in NICKS.values()}
+    people = [(s["name"], s["w"] + s["l"] + s["d"]) for s in allp]
+    norm = lambda x: re.sub(r"[^a-z0-9]", "", x.lower())
+    out = []
+    for i, (a, na) in enumerate(people):
+        for b, nb in people[i + 1:]:
+            x, y = norm(a), norm(b)
+            if not x or not y or x == y and a.lower() == b.lower():
+                continue
+            short, long_ = sorted((x, y), key=len)
+            close = (len(short) >= 4 and long_.startswith(short)) or difflib.SequenceMatcher(None, x, y).ratio() >= 0.85
+            if not close:
+                continue
+            # primero el que ya tiene nicks anotados, si no el que jugó más duelos
+            if b.lower() in mains or (a.lower() not in mains and nb > na):
+                a, b = b, a
+            out.append((a, b))
+    return out[:20]
+
+
+def admin_nicks_html(allp):
+    rows = {}
+    for main, nicks in (load_json(ALIASES, {}).get("alias") or {}).items():
+        for n in nicks or []:
+            rows.setdefault(str(main), []).append((str(n), False))
+    amap = alias_map()
+    for _k, (nick, main) in sorted(NICKS.items()):
+        rows.setdefault(amap.get(main.lower(), main), []).append((nick, True))
+    lst = "".join(
+        f'<div class="score"><b>{html.escape(m)}</b>: ' + " · ".join(
+            (f'{html.escape(n)} <form method="post" action="/admin" style="display:inline">'
+             f'<input type="hidden" name="f" value="{html.escape(n)}"><button class="r" name="a" value="nick_del" '
+             f'title="Quitar este nick">✕</button></form>') if mine else f'{html.escape(n)}'
+            for n, mine in v) + "</div>" for m, v in sorted(rows.items(), key=lambda x: x[0].lower()))
+    def same(main, nick):
+        return (f'<form method="post" action="/admin" style="display:inline"><input type="hidden" name="a" value="nick_add">'
+                f'<input type="hidden" name="main" value="{html.escape(main)}"><input type="hidden" name="nick" '
+                f'value="{html.escape(nick)}"><button>Que se vea «{html.escape(main)}»</button></form>')
+    sug = "".join(f'<div class="score"><span><b>{html.escape(a)}</b> y <b>{html.escape(b)}</b></span>'
+                  f'{same(a, b)}{same(b, a)}</div>' for a, b in nick_suggestions(allp))
+    sug = (f'<p class="sub">Estos nombres se parecen: si son el mismo jugador, elige con qué nombre se ve.</p>{sug}'
+           if sug else "")
+    return f"""<h2 id="nicks">👥 Nicks de los jugadores</h2>
+<p class="sub">Si un jugador entra con otro nombre, agrégalo aquí: todos sus duelos (también los que ya jugó) cuentan
+para su nombre principal, que es el que se ve en la tabla y en los torneos.</p>
+<form class="score" method="post" action="/admin"><input type="hidden" name="a" value="nick_add">
+<input name="main" list="l_pl" placeholder="Jugador (el nombre que se ve)" required maxlength="30">
+<input name="nick" placeholder="Otro nick" required maxlength="40"><button>Agregar</button></form>
+{lst or '<p class="muted">Todavía no hay nicks anotados.</p>'}{sug}"""
+
+
+def admin_add_nick(main, nick):
+    main, nick = main.strip()[:30], nick.strip()[:40]
+    if not main or not nick:
+        return "⚠ Escribe el jugador y su otro nick."
+    amap = alias_map()
+    main = amap.get(main.lower(), main)
+    if nick.lower() == main.lower():
+        return "⚠ El nick es igual al nombre principal."
+    json_mains = {str(m).lower(): str(m) for m in (load_json(ALIASES, {}).get("alias") or {})}
+    db_mains = {m.lower() for _n, m in NICKS.values()}
+    if nick.lower() in json_mains or nick.lower() in db_mains:
+        return f"⚠ «{nick}» ya es el nombre principal de un jugador con sus propios nicks."
+    if nick.lower() in amap and nick.lower() not in NICKS and amap[nick.lower()].lower() != nick.lower():
+        return f"⚠ «{nick}» ya cuenta como {amap[nick.lower()]}."
+    with db_lock, db() as con:
+        con.execute("insert or replace into nicks(nick, main) values(?,?)", (nick, main))
+    load_nicks()
+    return f"✅ Listo: «{nick}» cuenta como {main}."
+
+
 def render_admin(params=None):
     items = []
     all_duels = load_duels()
@@ -2873,6 +2964,7 @@ def render_admin(params=None):
 <span class="muted">(guárdala en tu PC o en Drive; si algún día se pierde el servidor, con ella se recupera todo)</span></p>
 {signs_html}
 {admin_tournaments_html(all_duels, all_tours, _allp)}
+{admin_nicks_html(_allp)}
 <h2>Duelos</h2>
 <p class="sub">Los cambios se aplican al momento en el <a href="/">ranking</a>. Los duelos con
 <span class="warn">⚠ Nerfeo</span> usaron cartas nerfeadas para su personaje: puedes anularlos.</p>
@@ -3123,6 +3215,13 @@ class Handler(BaseHTTPRequestHandler):
             msg, anchor = "✅ Torneo borrado.", "#torneos"
         elif a in ("marcador", "quitar_marcador") and f.count("|") == 2:
             msg, anchor = admin_set_score(f, form, a == "quitar_marcador"), "#torneos"
+        elif a == "nick_add":
+            msg, anchor = admin_add_nick((form.get("main") or [""])[0], (form.get("nick") or [""])[0]), "#nicks"
+        elif a == "nick_del" and f:
+            with db_lock, db() as con:
+                con.execute("delete from nicks where lower(nick)=?", (f.strip().lower(),))
+            load_nicks()
+            msg, anchor = f"✅ «{f}» ya no cuenta como otro jugador.", "#nicks"
         elif a == "torneo_duelo" and f:
             tid = (form.get("tid") or ["auto"])[0]
             with db_lock, db() as con:
@@ -3168,6 +3267,7 @@ def restore_previous(exc):
 def main():
     try:
         init_db()
+        load_nicks()
         CHAR.load()
         NERF.load()
         duels = load_duels()
