@@ -7,8 +7,8 @@
 #  - battle-phase-otra-vez.patch: Duel.ConductBattlePhaseAgain(jugador), para cartas que hacen
 #    "la Battle Phase otra vez este turno" desde la Main Phase 2 (sin pasar de turno).
 #  - orichalcos-ataque-zona-mt.patch: los monstruos que "The Seal of Orichalcos (Anime)" movió a la
-#    Zona de Magia/Trampa pueden atacar desde ahí (efecto 276447239); las cartas que impiden atacar
-#    a los monstruos de la Zona de Monstruos también los frenan a ellos.
+#    Zona de Magia/Trampa pueden atacar y ser tributados desde ahí (efecto 276447239); las cartas
+#    que impiden atacar o tributar a los monstruos de la Zona de Monstruos también los alcanzan.
 # Se compila igual que el oficial (musl, estático).
 # Se ejecuta al cambiar un parche y una vez al día, por si Project Ignis actualizó el motor.
 name: Motor 4RMAss
