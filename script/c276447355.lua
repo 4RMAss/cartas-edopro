@@ -3,7 +3,7 @@
 local s,id=GetID()
 function s.initial_effect(c)
 	--Equip Spell: it stays equipped after its effect is used
-	aux.AddEquipProcedure(c,0,nil,nil,nil,nil,s.activate,function() return Duel.IsPhase(PHASE_MAIN1) end)
+	aux.AddEquipProcedure(c,0,nil,function(e,tc) return tc:IsControler(e:GetHandlerPlayer()) end,nil,nil,s.activate,function(e,tp) return Duel.IsTurnPlayer(tp) and Duel.IsPhase(PHASE_MAIN1) end)
 	aux.GlobalCheck(s,function()
 		local ge1=Effect.CreateEffect(c)
 		ge1:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_CONTINUOUS)

@@ -6,7 +6,10 @@ function s.initial_effect(c)
 	e1:SetCategory(CATEGORY_DAMAGE)
 	e1:SetType(EFFECT_TYPE_ACTIVATE)
 	e1:SetCode(EVENT_ATTACK_ANNOUNCE)
-	e1:SetCondition(function(e,tp) return Duel.GetAttacker():IsControler(1-tp) end)
+	e1:SetCondition(function(e,tp)
+		return Duel.GetAttacker():IsControler(1-tp)
+			and Duel.IsExistingMatchingCard(aux.FaceupFilter(Card.IsCode,97590747),tp,LOCATION_ONFIELD,LOCATION_ONFIELD,1,nil)
+	end)
 	e1:SetTarget(function(e,tp,eg,ep,ev,re,r,rp,chk)
 		local a=Duel.GetAttacker()
 		if chk==0 then return a:IsRelateToBattle() end
@@ -21,3 +24,4 @@ function s.initial_effect(c)
 	end)
 	c:RegisterEffect(e1)
 end
+s.listed_names={97590747}
