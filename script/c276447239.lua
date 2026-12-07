@@ -5,6 +5,8 @@ local s,id=GetID()
 local FLAG_MOVED=id  -- marca para monstruos movidos a la zona S/T por este efecto
 local FLAG_TURN=id+300  -- marca para monstruos ya movidos este turno (no se pueden volver a mover hasta el final del turno)
 local FLAG_CLONED=id+400  -- marca para monstruos a los que ya se les copiaron sus efectos para la zona S/T
+--efecto del motor 4RMAss (core/orichalcos-ataque-zona-mt.patch): el monstruo puede atacar desde la zona S/T
+local EFFECT_SZONE_ATTACK=276447239
 --"The Fang of Critias", "The Eye of Timaeus" y "The Claw of Hermos" (oficiales; las
 --versiones Anime los llevan como alias, así que IsCode las reconoce también)
 local CARD_CRITIAS,CARD_TIMAEUS,CARD_HERMOS=11082056,1784686,46232525
@@ -233,10 +235,11 @@ function s.moveop(e,tp,eg,ep,ev,re,r,rp)
 	if tc:IsLocation(LOCATION_MZONE) then
 		--mover a la zona S/T y marcarlo
 		if Duel.GetLocationCount(tp,LOCATION_SZONE)>0 then
-			Duel.MoveToField(tc,tp,tp,LOCATION_SZONE,POS_FACEUP,true)
+			Duel.MoveToField(tc,tp,tp,LOCATION_SZONE,POS_FACEUP_ATTACK,true)
 			tc:RegisterFlagEffect(FLAG_MOVED,RESET_EVENT+RESETS_STANDARD,0,1)
 			s.markturn(tc)
 			s.giveszone(tc)
+			s.giveattack(tc)
 		end
 	else
 		--regresar a la Main Monster Zone (inverso)
@@ -246,6 +249,15 @@ function s.moveop(e,tp,eg,ep,ev,re,r,rp)
 			s.markturn(tc)
 		end
 	end
+end
+--------- los monstruos movidos a la zona S/T pueden atacar desde ahí ----------
+function s.giveattack(tc)
+	local e1=Effect.CreateEffect(tc)
+	e1:SetType(EFFECT_TYPE_SINGLE)
+	e1:SetCode(EFFECT_SZONE_ATTACK)
+	e1:SetProperty(EFFECT_FLAG_CANNOT_DISABLE+EFFECT_FLAG_UNCOPYABLE)
+	e1:SetReset(RESET_EVENT|RESETS_STANDARD|RESET_MSCHANGE)
+	tc:RegisterEffect(e1)
 end
 --------- los monstruos movidos a la zona S/T siguen aplicando/activando sus efectos ----------
 --se copian sus efectos que funcionan en la Zona de Monstruos para que funcionen en la zona S/T
