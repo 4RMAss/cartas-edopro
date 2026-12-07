@@ -2,21 +2,21 @@
 --The Seal of Orichalcos (Anime)
 if not GetID then function GetID() return self_table,self_code end end
 local s,id=GetID()
-local FLAG_MOVED=id  -- marca para monstruos movidos a la zona S/T por este efecto
-local FLAG_TURN=id+300  -- marca para monstruos ya movidos este turno (no se pueden volver a mover hasta el final del turno)
+local FLAG_MOVED=id  -- marca para monstruos que están en la zona S/T por este efecto
 local FLAG_CLONED=id+400  -- marca para monstruos a los que ya se les copiaron sus efectos para la zona S/T
---efecto del motor 4RMAss (core/orichalcos-ataque-zona-mt.patch): el monstruo puede atacar desde la zona S/T
+local FLAG_DEFHINT=id+500  -- aviso en la carta: está en Posición de Defensa (el juego la dibuja derecha en la zona S/T)
+--efecto del motor 4RMAss (core/orichalcos-ataque-zona-mt.patch): el monstruo puede atacar y ser tributado
+--desde la zona S/T, y solo se le puede atacar si su dueño no tiene monstruos en la Zona de Monstruos
 local EFFECT_SZONE_ATTACK=276447239
 --"The Fang of Critias", "The Eye of Timaeus" y "The Claw of Hermos" (oficiales; las
 --versiones Anime los llevan como alias, así que IsCode las reconoce también)
 local CARD_CRITIAS,CARD_TIMAEUS,CARD_HERMOS=11082056,1784686,46232525
 function s.initial_effect(c)
-	--activate (once per duel)
+	--activate
 	local e1=Effect.CreateEffect(c)
 	e1:SetType(EFFECT_TYPE_ACTIVATE)
 	e1:SetCode(EVENT_FREE_CHAIN)
 	e1:SetProperty(EFFECT_FLAG_CANNOT_DISABLE)
-	e1:SetCountLimit(1,id+100000000,EFFECT_COUNT_CODE_DUEL)
 	e1:SetOperation(s.activate)
 	c:RegisterEffect(e1)
 	--cannot be destroyed by card effects
@@ -34,15 +34,16 @@ function s.initial_effect(c)
 	local e2c=e2b:Clone()
 	e2c:SetCode(EFFECT_CANNOT_DISEFFECT)
 	c:RegisterEffect(e2c)
-	--your monsters gain 500 ATK
+	--all monsters you control gain 500 ATK (also the ones in your Spell & Trap Zone)
 	local e3=Effect.CreateEffect(c)
 	e3:SetType(EFFECT_TYPE_FIELD)
 	e3:SetCode(EFFECT_UPDATE_ATTACK)
 	e3:SetRange(LOCATION_SZONE)
-	e3:SetTargetRange(LOCATION_MZONE,0)
+	e3:SetTargetRange(LOCATION_MZONE|LOCATION_SZONE,0)
+	e3:SetTarget(function(e,c) return c:IsLocation(LOCATION_MZONE) or c:GetFlagEffect(FLAG_MOVED)>0 end)
 	e3:SetValue(500)
 	c:RegisterEffect(e3)
-	--mover monstruos entre la Zona de Monstruos y la de Magia/Trampa
+	--invocar monstruos a la zona S/T y moverlos ahí
 	s.addmove(c)
 	--registro global: Critias y Hermos no guardan sus materiales en la carta que crean,
 	--así que se apunta aquí qué cartas mandaron al Cementerio para crearla
@@ -65,20 +66,42 @@ function s.initial_effect(c)
 	end)
 end
 s.listed_names={CARD_CRITIAS,CARD_TIMAEUS,CARD_HERMOS}
---efecto de mover monstruos MZONE<->SZONE; también se le da a
+--efectos de invocar y mover monstruos a la zona S/T; también se le dan a
 --"Orichalcos Deuteros" y "Orichalcos Tritos" mientras estén boca arriba en la Zona de Campo
 function s.addmove(c,reset)
-	--move a monster MZONE<->SZONE (bidireccional); cada monstruo solo 1 vez por turno
+	--During your Main Phase: move any number of monsters from your Monster Zone to your Spell & Trap Zone
 	local e4=Effect.CreateEffect(c)
 	e4:SetDescription(aux.Stringid(id,0))
 	e4:SetType(EFFECT_TYPE_IGNITION)
-	e4:SetProperty(EFFECT_FLAG_CARD_TARGET)
 	e4:SetRange(LOCATION_SZONE)
-	e4:SetCondition(s.movecon)
 	e4:SetTarget(s.movetg)
 	e4:SetOperation(s.moveop)
 	if reset then e4:SetReset(reset) end
 	c:RegisterEffect(e4)
+	--You can Summon monsters to your Spell & Trap Zones: right after you Summon them, you can put them there
+	--(es un efecto que se activa, así los efectos de "cuando se invoca" del monstruo no se pierden)
+	local e5=Effect.CreateEffect(c)
+	e5:SetDescription(aux.Stringid(id,1))
+	e5:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_TRIGGER_O)
+	e5:SetCode(EVENT_SUMMON_SUCCESS)
+	e5:SetProperty(EFFECT_FLAG_DELAY)
+	e5:SetRange(LOCATION_SZONE)
+	e5:SetCondition(s.sumcon)
+	e5:SetTarget(s.sumtg)
+	e5:SetOperation(s.sumop)
+	if reset then e5:SetReset(reset) end
+	c:RegisterEffect(e5)
+	local e6=e5:Clone()
+	e6:SetCode(EVENT_SPSUMMON_SUCCESS)
+	c:RegisterEffect(e6)
+	--aviso de Posición de Defensa en los monstruos de la zona S/T
+	local e7=Effect.CreateEffect(c)
+	e7:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_CONTINUOUS)
+	e7:SetCode(EVENT_CHANGE_POS)
+	e7:SetRange(LOCATION_SZONE)
+	e7:SetOperation(function(e,tp,eg) for tc in eg:Iter() do s.poshint(tc) end end)
+	if reset then e7:SetReset(reset) end
+	c:RegisterEffect(e7)
 end
 --"Orichalcos Deuteros" y "Orichalcos Tritos" copian el script del Sello oficial, que no
 --tiene estos efectos; aquí se les añaden cuando están boca arriba en la Zona de Campo
@@ -177,74 +200,72 @@ function s.retstfilter(c)
 	return c:IsLocation(LOCATION_GRAVE|LOCATION_REMOVED) and c:IsSpellTrap()
 		and (c:IsFaceup() or c:IsLocation(LOCATION_GRAVE)) and c:IsSSetable()
 end
---------- mover MZONE <-> SZONE (bidireccional) ----------
-function s.movecon(e,tp,eg,ep,ev,re,r,rp)
-	return Duel.IsMainPhase()
-end
-function s.movefilter(c)
-	--puede mover: un monstruo en MZONE, o uno ya movido que esta en SZONE (para regresarlo)
-	return c:IsFaceup() and c:IsType(TYPE_MONSTER)
-end
-function s.movetg(e,tp,eg,ep,ev,re,r,rp,chk,chkc)
-	if chkc then return chkc:IsControler(tp) and s.anyfilter(chkc) end
-	if chk==0 then
-		local mz=Duel.IsExistingTarget(s.mzmovefilter,tp,LOCATION_MZONE,0,1,nil) and Duel.GetLocationCount(tp,LOCATION_SZONE)>0
-		local sz=Duel.IsExistingTarget(s.szmovefilter,tp,LOCATION_SZONE,0,1,nil) and Duel.GetLocationCount(tp,LOCATION_MZONE)>0
-		return mz or sz
-	end
-	Duel.Hint(HINT_SELECTMSG,tp,HINTMSG_TARGET)
-	Duel.SelectTarget(tp,s.anyfilter,tp,LOCATION_MZONE+LOCATION_SZONE,0,1,1,nil)
-end
+--------- mover / invocar a la zona S/T ----------
 function s.mzfilter(c)
-	return c:IsFaceup() and c:IsType(TYPE_MONSTER) and c:IsLocation(LOCATION_MZONE)
+	return c:IsFaceup() and c:IsMonster() and c:IsLocation(LOCATION_MZONE)
 end
-function s.szfilter(c)
-	return c:IsFaceup() and c:IsType(TYPE_MONSTER) and c:IsLocation(LOCATION_SZONE) and c:GetFlagEffect(FLAG_MOVED)>0
-end
---un monstruo que ya se movió este turno no se puede volver a mover hasta el final del turno
-function s.notmoved(c)
-	return c:GetFlagEffect(FLAG_TURN)==0
-end
-function s.mzmovefilter(c)
-	return s.mzfilter(c) and s.notmoved(c)
-end
-function s.szmovefilter(c)
-	return s.szfilter(c) and s.notmoved(c)
-end
-function s.anyfilter(c)
-	return s.mzmovefilter(c) or s.szmovefilter(c)
-end
-function s.markturn(c)
-	c:RegisterFlagEffect(FLAG_TURN,RESET_EVENT|RESETS_STANDARD|RESET_PHASE|PHASE_END,0,1)
+function s.movetg(e,tp,eg,ep,ev,re,r,rp,chk)
+	if chk==0 then return Duel.GetLocationCount(tp,LOCATION_SZONE)>0
+		and Duel.IsExistingMatchingCard(s.mzfilter,tp,LOCATION_MZONE,0,1,nil) end
 end
 function s.moveop(e,tp,eg,ep,ev,re,r,rp)
-	local tc=Duel.GetFirstTarget()
-	if not tc or not tc:IsRelateToEffect(e) or not tc:IsFaceup() then return end
-	if tc:IsLocation(LOCATION_MZONE) then
-		--mover a la zona S/T y marcarlo
-		if Duel.GetLocationCount(tp,LOCATION_SZONE)>0 then
-			Duel.MoveToField(tc,tp,tp,LOCATION_SZONE,POS_FACEUP_ATTACK,true)
-			tc:RegisterFlagEffect(FLAG_MOVED,RESET_EVENT+RESETS_STANDARD,0,1)
-			s.markturn(tc)
-			s.giveszone(tc)
-			s.giveattack(tc)
-		end
-	else
-		--regresar a la Main Monster Zone (inverso)
-		if Duel.GetLocationCount(tp,LOCATION_MZONE)>0 then
-			Duel.MoveToField(tc,tp,tp,LOCATION_MZONE,POS_FACEUP,true)
-			tc:ResetFlagEffect(FLAG_MOVED)
-			s.markturn(tc)
-		end
+	local ft=Duel.GetLocationCount(tp,LOCATION_SZONE)
+	if ft<=0 then return end
+	Duel.Hint(HINT_SELECTMSG,tp,aux.Stringid(id,0))
+	local g=Duel.SelectMatchingCard(tp,s.mzfilter,tp,LOCATION_MZONE,0,1,ft,nil)
+	for tc in g:Iter() do s.toszone(tc,tp) end
+end
+--monstruos que acabas de invocar: puedes ponerlos en tu zona S/T
+function s.sumfilter(c,tp)
+	return c:IsFaceup() and c:IsControler(tp) and c:IsLocation(LOCATION_MZONE) and c:IsSummonPlayer(tp)
+end
+function s.sumcon(e,tp,eg,ep,ev,re,r,rp)
+	return eg:IsExists(s.sumfilter,1,nil,tp)
+end
+function s.sumtg(e,tp,eg,ep,ev,re,r,rp,chk)
+	if chk==0 then return Duel.GetLocationCount(tp,LOCATION_SZONE)>0 end
+	local g=eg:Filter(s.sumfilter,nil,tp)
+	g:KeepAlive()
+	e:SetLabelObject(g)
+end
+function s.sumop(e,tp,eg,ep,ev,re,r,rp)
+	local sg=e:GetLabelObject()
+	if not sg then return end
+	local g=sg:Filter(s.sumfilter,nil,tp)
+	sg:DeleteGroup()
+	e:SetLabelObject(nil)
+	local ft=Duel.GetLocationCount(tp,LOCATION_SZONE)
+	if #g==0 or ft<=0 then return end
+	if #g>1 then
+		Duel.Hint(HINT_SELECTMSG,tp,aux.Stringid(id,1))
+		g=g:Select(tp,1,math.min(ft,#g),nil)
+	end
+	for tc in g:Iter() do s.toszone(tc,tp) end
+end
+function s.toszone(tc,tp)
+	if Duel.GetLocationCount(tp,LOCATION_SZONE)<=0 or not tc:IsFaceup() then return end
+	--se marca antes de moverlo: así el motor le deja sus Equipos y materiales Xyz
+	s.giveattack(tc)
+	local pos=tc:IsDefensePos() and POS_FACEUP_DEFENSE or POS_FACEUP_ATTACK
+	if not Duel.MoveToField(tc,tp,tp,LOCATION_SZONE,pos,true) then return end
+	tc:RegisterFlagEffect(FLAG_MOVED,RESET_EVENT+RESETS_STANDARD,0,1)
+	s.giveszone(tc)
+	s.poshint(tc)
+end
+function s.poshint(tc)
+	tc:ResetFlagEffect(FLAG_DEFHINT)
+	if tc:IsLocation(LOCATION_SZONE) and tc:GetFlagEffect(FLAG_MOVED)>0 and tc:IsFaceup() and tc:IsDefensePos() then
+		tc:RegisterFlagEffect(FLAG_DEFHINT,RESET_EVENT|RESETS_STANDARD,EFFECT_FLAG_CLIENT_HINT,1,0,aux.Stringid(id,2))
 	end
 end
---------- los monstruos movidos a la zona S/T pueden atacar desde ahí ----------
+--------- los monstruos de la zona S/T pueden atacar y ser tributados desde ahí (motor 4RMAss) ----------
 function s.giveattack(tc)
 	local e1=Effect.CreateEffect(tc)
 	e1:SetType(EFFECT_TYPE_SINGLE)
 	e1:SetCode(EFFECT_SZONE_ATTACK)
 	e1:SetProperty(EFFECT_FLAG_CANNOT_DISABLE+EFFECT_FLAG_UNCOPYABLE)
-	e1:SetReset(RESET_EVENT|RESETS_STANDARD|RESET_MSCHANGE)
+	--sin RESET_TOFIELD/RESET_LEAVE: se registra antes de pasar a la zona S/T y tiene que seguir ahí
+	e1:SetReset(RESET_EVENT|RESET_TODECK|RESET_TOHAND|RESET_TOGRAVE|RESET_REMOVE|RESET_TEMP_REMOVE|RESET_OVERLAY|RESET_TURN_SET)
 	tc:RegisterEffect(e1)
 end
 --------- los monstruos movidos a la zona S/T siguen aplicando/activando sus efectos ----------
