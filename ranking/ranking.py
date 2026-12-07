@@ -62,7 +62,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.33"
+VERSION = "3.34"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -413,17 +413,22 @@ NERF = Nerfs()
 NICKS = {}  # nicks agregados desde /admin: {nick en minúsculas: (nick, nombre principal)}
 
 
+SHOWN = {}
+
+
 def load_nicks():
-    global NICKS
+    global NICKS, SHOWN
     try:
         with db_lock, db() as con:
             NICKS = {r[0].strip().lower(): (r[0].strip(), r[1].strip()) for r in con.execute("select nick, main from nicks")}
+            SHOWN = {r[0].strip().lower(): r[1].strip() for r in con.execute("select main, name from shown")}
     except Exception:
-        NICKS = {}
+        NICKS, SHOWN = {}, {}
 
 
-def alias_map():
-    """{nick en minúsculas: nombre principal} según jugadores.json y los nicks agregados desde /admin."""
+def alias_map(base=False):
+    """{nick en minúsculas: nombre con el que se ve} según jugadores.json, los nicks agregados desde /admin
+    y el nombre elegido en /admin para cada jugador (base=True: sin ese nombre elegido, el principal)."""
     out = {}
     for main, nicks in (load_json(ALIASES, {}).get("alias") or {}).items():
         main = str(main).strip()
@@ -438,6 +443,16 @@ def alias_map():
         main = out.get(main.lower(), main)
         out.setdefault(main.lower(), main)
         out[k] = main
+    if not base:
+        for key, name in list(SHOWN.items()):
+            main = out.get(key)
+            if not main:
+                continue
+            group = [k for k, v in out.items() if v == main]
+            if name.lower() not in group:
+                continue  # ese nick ya no es de este jugador: se ve con su nombre principal
+            for k in group:
+                out[k] = name
     return out
 
 
@@ -509,6 +524,8 @@ def init_db():
                     "primary key(tid, a, b))")
         con.execute("create table if not exists tour_duels(file text primary key, tid text)")
         con.execute("create table if not exists nicks(nick text primary key, main text)")
+        # con qué nombre se ve cada jugador (uno de sus nicks); clave: su nombre principal en minúsculas
+        con.execute("create table if not exists shown(main text primary key, name text)")
 
 
 def scan_once():
@@ -2546,7 +2563,7 @@ def chart_svg(history):
 
 
 def render_player(params):
-    name = (params.get("n") or [""])[0].strip()
+    name = canon((params.get("n") or [""])[0].strip(), alias_map())
     key = period_key((params.get("t") or [""])[0])
     a, b = period_bounds(key)
     duels = load_duels()
@@ -3045,16 +3062,28 @@ def admin_nicks_html(allp):
     for main, nicks in (load_json(ALIASES, {}).get("alias") or {}).items():
         for n in nicks or []:
             rows.setdefault(str(main), []).append((str(n), False))
+    bmap = alias_map(base=True)
     amap = alias_map()
     for _k, (nick, main) in sorted(NICKS.items()):
         main = main if main.lower() in known_names() else strip_signs(main)
-        rows.setdefault(amap.get(main.lower(), main), []).append((nick, True))
+        rows.setdefault(bmap.get(main.lower(), main), []).append((nick, True))
+
+    def show_form(m, v):
+        """Elegir con cuál de sus nombres se ve en el ranking."""
+        cur = amap.get(m.lower(), m)
+        names = [m] + [n for n, _mine in v if n.lower() != m.lower()]
+        opts = "".join(f'<option value="{html.escape(n)}"{" selected" if n == cur else ""}>{html.escape(n)}</option>'
+                       for n in names)
+        return (f'<form method="post" action="/admin" style="display:inline"><input type="hidden" name="a" value="nick_show">'
+                f'<input type="hidden" name="main" value="{html.escape(m)}"> · Se ve como <select name="name">{opts}</select>'
+                f' <button>Guardar</button></form>')
     lst = "".join(
-        f'<div class="score"><b>{html.escape(m)}</b>: ' + " · ".join(
+        f'<div class="score"><b>{html.escape(amap.get(m.lower(), m))}</b>: ' + " · ".join(
             (f'{html.escape(n)} <form method="post" action="/admin" style="display:inline">'
              f'<input type="hidden" name="f" value="{html.escape(n)}"><button class="r" name="a" value="nick_del" '
              f'title="Quitar este nick">✕</button></form>') if mine else f'{html.escape(n)}'
-            for n, mine in v) + "</div>" for m, v in sorted(rows.items(), key=lambda x: x[0].lower()))
+            for n, mine in [(m, False)] + [x for x in v if x[0] != amap.get(m.lower(), m)] if n != amap.get(m.lower(), m))
+        + show_form(m, v) + "</div>" for m, v in sorted(rows.items(), key=lambda x: amap.get(x[0].lower(), x[0]).lower()))
     def same(main, nick):
         return (f'<form method="post" action="/admin" style="display:inline"><input type="hidden" name="a" value="nick_add">'
                 f'<input type="hidden" name="main" value="{html.escape(main)}"><input type="hidden" name="nick" '
@@ -3065,7 +3094,7 @@ def admin_nicks_html(allp):
            if sug else "")
     return f"""<h2 id="nicks">👥 Nicks de los jugadores</h2>
 <p class="sub">Si un jugador entra con otro nombre, agrégalo aquí: todos sus duelos (también los que ya jugó) cuentan
-para su nombre principal, que es el que se ve en la tabla y en los torneos.</p>
+para el mismo jugador. En «Se ve como» eliges con cuál de sus nombres aparece en la tabla y en los torneos.</p>
 <form class="score" method="post" action="/admin"><input type="hidden" name="a" value="nick_add">
 <input name="main" list="l_pl" placeholder="Jugador (el nombre que se ve)" required maxlength="30">
 <input name="nick" placeholder="Otro nick" required maxlength="40"><button>Agregar</button></form>
@@ -3163,6 +3192,22 @@ def admin_tour_chars(tid, form):
         t["personajes"] = pc
         con.execute("update admin_tours set data=? where tid=?", (json.dumps(t, ensure_ascii=False), tid))
     return "✅ Personajes guardados."
+
+
+def admin_set_shown(main, name):
+    """El jugador «main» (su nombre principal) se ve en el ranking como «name», que debe ser uno de sus nombres."""
+    main, name = main.strip(), name.strip()
+    bmap = alias_map(base=True)
+    base = bmap.get(main.lower(), main)
+    if not name or bmap.get(name.lower(), name).lower() != base.lower():
+        return "⚠ Ese nombre no es de ese jugador."
+    with db_lock, db() as con:
+        if name.lower() == base.lower():
+            con.execute("delete from shown where main=?", (base.lower(),))
+        else:
+            con.execute("insert or replace into shown(main, name) values(?,?)", (base.lower(), name))
+    load_nicks()
+    return f"✅ Listo: ahora se ve como {name}."
 
 
 def admin_add_nick(main, nick):
@@ -3496,6 +3541,8 @@ class Handler(BaseHTTPRequestHandler):
             msg, anchor = admin_tour_add(f, form), "#torneos"
         elif a == "nick_add":
             msg, anchor = admin_add_nick((form.get("main") or [""])[0], (form.get("nick") or [""])[0]), "#nicks"
+        elif a == "nick_show":
+            msg, anchor = admin_set_shown((form.get("main") or [""])[0], (form.get("name") or [""])[0]), "#nicks"
         elif a == "nick_del" and f:
             with db_lock, db() as con:
                 con.execute("delete from nicks where lower(nick)=?", (f.strip().lower(),))
