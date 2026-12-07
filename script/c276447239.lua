@@ -42,7 +42,7 @@ function s.initial_effect(c)
 	e3:SetTargetRange(LOCATION_MZONE,0)
 	e3:SetValue(500)
 	c:RegisterEffect(e3)
-	--mover monstruos entre la Zona de Monstruos y la de Magia/Trampa, y el rescate
+	--mover monstruos entre la Zona de Monstruos y la de Magia/Trampa
 	s.addmove(c)
 	--registro global: Critias y Hermos no guardan sus materiales en la carta que crean,
 	--así que se apunta aquí qué cartas mandaron al Cementerio para crearla
@@ -65,7 +65,7 @@ function s.initial_effect(c)
 	end)
 end
 s.listed_names={CARD_CRITIAS,CARD_TIMAEUS,CARD_HERMOS}
---efectos de mover monstruos MZONE<->SZONE y de rescate; también se le dan a
+--efecto de mover monstruos MZONE<->SZONE; también se le da a
 --"Orichalcos Deuteros" y "Orichalcos Tritos" mientras estén boca arriba en la Zona de Campo
 function s.addmove(c,reset)
 	--move a monster MZONE<->SZONE (bidireccional); cada monstruo solo 1 vez por turno
@@ -79,18 +79,6 @@ function s.addmove(c,reset)
 	e4:SetOperation(s.moveop)
 	if reset then e4:SetReset(reset) end
 	c:RegisterEffect(e4)
-	--when a monster leaves your Monster Zone and you have none: move the moved ones back (not a Special Summon)
-	local e5=Effect.CreateEffect(c)
-	e5:SetDescription(aux.Stringid(id,1))
-	e5:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_TRIGGER_O)
-	e5:SetCode(EVENT_LEAVE_FIELD)
-	e5:SetRange(LOCATION_SZONE)
-	e5:SetProperty(EFFECT_FLAG_DELAY)
-	e5:SetCountLimit(1,id+1)
-	e5:SetCondition(s.rescon)
-	e5:SetOperation(s.resop)
-	if reset then e5:SetReset(reset) end
-	c:RegisterEffect(e5)
 end
 --"Orichalcos Deuteros" y "Orichalcos Tritos" copian el script del Sello oficial, que no
 --tiene estos efectos; aquí se les añaden cuando están boca arriba en la Zona de Campo
@@ -279,30 +267,5 @@ function s.giveszone(tc)
 			ce:SetReset(RESET_EVENT|RESETS_STANDARD)
 			tc:RegisterEffect(ce,true)
 		end
-	end
-end
---------- rescate: si un monstruo deja tu Zona de Monstruos y no quedan, regresar los movidos ----------
-function s.resdesfilter(c,tp)
-	return c:IsPreviousLocation(LOCATION_MZONE) and c:IsPreviousControler(tp)
-end
-function s.rescon(e,tp,eg,ep,ev,re,r,rp)
-	--se destruyó un monstruo tuyo Y ahora no tienes monstruos en MZONE Y hay movidos en SZONE
-	return eg:IsExists(s.resdesfilter,1,nil,tp)
-		and Duel.GetFieldGroupCount(tp,LOCATION_MZONE,0)==0
-		and Duel.IsExistingMatchingCard(s.szfilter,tp,LOCATION_SZONE,0,1,nil)
-end
-function s.resop(e,tp,eg,ep,ev,re,r,rp)
-	local g=Duel.GetMatchingGroup(s.szfilter,tp,LOCATION_SZONE,0,nil)
-	local ft=Duel.GetLocationCount(tp,LOCATION_MZONE)
-	if ft<=0 then return end
-	if g:GetCount()>ft then
-		g=g:Select(tp,ft,ft,nil)
-	end
-	local tc=g:GetFirst()
-	while tc do
-		Duel.MoveToField(tc,tp,tp,LOCATION_MZONE,POS_FACEUP,true)
-		tc:ResetFlagEffect(FLAG_MOVED)
-		s.markturn(tc)
-		tc=g:GetNext()
 	end
 end
