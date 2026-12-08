@@ -178,10 +178,9 @@
    "Howard X Miller",
    "Howard Miller"
   ],
-  "Isaac": [
-   "Isaac (character)",
-   "Isaac"
-  ],
+  "Isaac": {
+   "quitar": true
+  },
   "Jack Atlas": [
    "Jack Atlas"
   ],
@@ -254,9 +253,9 @@
   "Leon": [
    "Leon Wilson"
   ],
-  "Light of Destruction": [
-   "Light of Destruction"
-  ],
+  "Light of Destruction": {
+   "quitar": true
+  },
   "Luna": [
    "Luna (5D's)",
    "Luna (character)",
@@ -322,7 +321,6 @@
    "Roman Goodwin"
   ],
   "Roman (Manga)": [
-   "Roman Goodwin (manga)",
    "Roman Goodwin"
   ],
   "Ruri": [

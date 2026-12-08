@@ -166,12 +166,23 @@ def main():
     sources = dict(store.get("_fuente") or {})
     focus = dict(store.get("_foco") or {})
     report, tiles = {}, []
+    orig_dir = os.path.join(ROOT, "rostros_originales")
+    os.makedirs(orig_dir, exist_ok=True)
     for name, entry in mapping.items():
         if only and name not in only:
+            continue
+        if isinstance(entry, dict) and entry.get("quitar"):  # sin imagen: se muestran sus iniciales
+            for dct in (store, sources, focus):
+                dct.pop(name, None)
+            report[name] = {"estado": "quitada"}
+            print(f"{name}: quitada", flush=True)
             continue
         try:
             wiki, title, url = find_image(entry)
             im = load_image(get(url))
+            prev = im.copy()
+            prev.thumbnail((520, 520))
+            prev.save(os.path.join(orig_dir, name.replace("/", "_") + ".jpg"), quality=85)
             foco = entry.get("foco") if isinstance(entry, dict) else None
             face = None if foco else detect_face(im, cascade)
             pic = crop(im, face, foco)

@@ -51,6 +51,16 @@ jobs:
             rostros_informe.json
           if-no-files-found: ignore
 
+      - name: Imágenes originales para revisar (rama rostros-revision)
+        run: |
+          cd rostros_originales
+          git init -q -b rostros-revision
+          git config user.name "4RMAss"
+          git config user.email "4RMAss@users.noreply.github.com"
+          git add -A && git commit -q -m "Imágenes originales de los rostros"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" rostros-revision
+          cd .. && rm -rf rostros_originales
+
       - name: Guardar en el repositorio
         run: |
           git config user.name "4RMAss"
