@@ -62,7 +62,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.37"
+VERSION = "3.38"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -1208,6 +1208,7 @@ def stats(duels, start=None, end=None):
     for t in tours:
         t["table"] = {}
         t["wchars"] = {}  # personaje con el que ganó su último duelo del torneo cada jugador
+        t["lchars"] = {}  # personaje con el que jugó su último duelo del torneo cada jugador (podio)
         t["pairs"] = Counter()
         t["gtables"] = {g: {} for g in t["groups"]}
         for u in t["everyone"]:
@@ -1272,6 +1273,10 @@ def stats(duels, start=None, end=None):
                 for k, c in zip(keys[d["final"]], side_chars[d["final"]]):
                     if c:
                         t["wchars"][k] = c
+            for s_ in (0, 1):
+                for k, c in zip(keys[s_], side_chars[s_]):
+                    if c:
+                        t["lchars"][k] = c
             ures = ["d" if d["final"] == 2 else ("w" if d["final"] == s_ else "l") for s_ in (0, 1)]
             dturns = max(d.get("turns") or 0, 0)  # turnos del duelo (desempate)
             for u, r_ in zip(units, ures):
@@ -1590,7 +1595,9 @@ border:2px solid #ffd56b;box-sizing:border-box;vertical-align:middle}
 .stairs .pics{display:flex;gap:4px;justify-content:center;margin-bottom:4px}
 .stairs .pics .avbig{width:62px;height:62px;border-radius:12px}
 .stairs .medal{font-size:1.7rem;line-height:1.1}
-.stairs .who{font-weight:800;text-align:center;font-size:.9rem;padding:2px 2px 6px;overflow-wrap:anywhere}
+.stairs .who{font-weight:800;text-align:center;font-size:.9rem;padding:2px 2px 0;overflow-wrap:anywhere}
+.stairs .pj{text-align:center;font-size:.76rem;color:#aab4d4;padding:0 2px;overflow-wrap:anywhere}
+.stairs .step{margin-top:6px}.stairs .p2 .pics .avbig,.stairs .p3 .pics .avbig{width:52px;height:52px;border-radius:10px}
 .stairs .step{width:100%;box-sizing:border-box;border-radius:10px 10px 0 0;display:flex;justify-content:center;
 padding-top:8px;font-size:1.7rem;font-weight:900;box-shadow:inset 0 -6px 0 rgba(0,0,0,.18)}
 .stairs .p1 .step{height:125px;background:linear-gradient(#ffe08a,#c2911f);color:#3a2a00}
@@ -1897,7 +1904,8 @@ def champ_chars(t):
     amap = alias_map()
     out = []
     for name in split_team(champ):
-        out.append((name, (t.get("wchars") or {}).get(canon(name, amap).lower())))
+        k = canon(name, amap).lower()
+        out.append((name, (t.get("wchars") or {}).get(k) or (t.get("lchars") or {}).get(k)))
     return out
 
 
@@ -2035,12 +2043,18 @@ def tour_podium(t):
     taken = {champ.lower(), second.lower()}
     rest = sorted((r for r in t["rows"] if r["total"] and r["name"].lower() not in taken),
                   key=lambda r: (-r["tpts"], -r["w"], r["turns"], r["name"].lower()))
-    out = [["🥇", champ]]
+    out = [["🥇", champ, [c for _n, c in champ_chars(t) if c]]]
     if second:
-        out.append(["🥈", second])
+        out.append(["🥈", second, place_chars(t, second)])
     if rest:
-        out.append(["🥉", rest[0]["name"]])
+        out.append(["🥉", rest[0]["name"], place_chars(t, rest[0]["name"])])
     return out
+
+
+def place_chars(t, unit):
+    """Personajes con los que jugó su último duelo del torneo un jugador (o cada miembro de la pareja)."""
+    amap = alias_map()
+    return [c for c in ((t.get("lchars") or {}).get(canon(n, amap).lower()) for n in split_team(unit)) if c]
 
 
 def salon_data(all_tours):
@@ -2419,14 +2433,16 @@ def salon_html(all_tours):
     cats, last = salon_data(all_tours)
     if not cats and not last.get("podio"):
         return ""
-    champ_pics = "".join(avatar(c, "avbig") for c in last.get("personajes") or [])
     places = list(last.get("podio") or [])[:3]
 
     def step(i):
-        m, n = places[i]
-        pics = f'<div class="pics">{champ_pics}</div>' if i == 0 and champ_pics else ""
+        m, n = places[i][0], places[i][1]
+        chs = list(places[i][2]) if len(places[i]) > 2 else (list(last.get("personajes") or []) if i == 0 else [])
+        pics = "".join(avatar(c, "avbig") for c in chs)
+        pics = f'<div class="pics">{pics}</div>' if pics else ""
+        cname = f'<div class="pj">{html.escape(" & ".join(chs))}</div>' if chs else ""
         return (f'<div class="col p{i + 1}">{pics}<div class="medal">{html.escape(str(m))}</div>'
-                f'<div class="who">{html.escape(str(n))}</div><div class="step">{i + 1}</div></div>')
+                f'<div class="who">{html.escape(str(n))}</div>{cname}<div class="step">{i + 1}</div></div>')
 
     # escalera: 2.º a la izquierda, el campeón en el escalón más alto al centro y 3.º a la derecha
     podium = "".join(step(i) for i in (1, 0, 2) if i < len(places))
