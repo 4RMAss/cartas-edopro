@@ -62,7 +62,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.38"
+VERSION = "3.39"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -249,6 +249,7 @@ class Portraits:
         self.path = path or IMGS
         self.mtime = None
         self.data = {}
+        self.focus = {}  # nombre -> (x, y, ancho visible): dónde está la cara en la imagen
 
     def load(self):
         try:
@@ -261,6 +262,8 @@ class Portraits:
         try:
             raw = json.load(open(self.path, encoding="utf-8"))
             self.data = {k: base64.b64decode(v) for k, v in raw.items() if not k.startswith("_")}
+            self.focus = {k: tuple(float(x) for x in v[:3]) for k, v in (raw.get("_foco") or {}).items()
+                          if isinstance(v, list) and len(v) >= 3}
         except Exception as exc:
             print(os.path.basename(self.path), "no válido:", exc, flush=True)
             return
@@ -1642,8 +1645,23 @@ def avatar(char, cls="av"):
     title = html.escape(char)
     if char in PORTRAITS.data:
         url = f"/img/{urllib.parse.quote(char)}.jpg?v={int(PORTRAITS.mtime or 0)}"
-        return f'<span class="{cls}" title="{title}" style="background-image:url(\'{url}\')"></span>'
+        return f'<span class="{cls}" title="{title}" style="background-image:url(\'{url}\'){face_style(char)}"></span>'
     return f'<span class="{cls} ini" title="{title}">{html.escape(initials(char))}</span>'
+
+
+def face_style(char):
+    """Acerca y centra la imagen del personaje en su cara (personajes_img.json, "_foco": [x, y, ancho])."""
+    f = PORTRAITS.focus.get(char)
+    if not f:
+        return ""
+    fx, fy, w = f
+    z = 1 / min(max(w, 0.2), 1.0)
+    if z <= 1.001:
+        return ";background-size:cover;background-position:50% 50%"
+
+    def pos(c):
+        return round(min(max((c * z - 0.5) / (z - 1), 0), 1) * 100, 1)
+    return f";background-size:{round(z * 100, 1)}%;background-position:{pos(fx)}% {pos(fy)}%"
 
 
 def art_url(char):
