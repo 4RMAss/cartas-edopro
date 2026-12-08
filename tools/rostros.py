@@ -13,6 +13,7 @@ import json
 import os
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -28,12 +29,20 @@ WIKIS = [("Yugipedia", "https://yugipedia.com/api.php"), ("Fandom", "https://yug
 SIZE = 192  # lado de la imagen guardada (px)
 
 
-def get(url, tries=3):
+BLOCKED = set()  # wikis que nos rechazan (403/429): no se vuelven a intentar
+
+
+def get(url, tries=2):
     for i in range(tries):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": UA})
-            with urllib.request.urlopen(req, timeout=40) as r:
+            with urllib.request.urlopen(req, timeout=20) as r:
                 return r.read()
+        except urllib.error.HTTPError as exc:
+            err = exc
+            if exc.code in (403, 404, 429):
+                break
+            time.sleep(1.5 * (i + 1))
         except Exception as exc:  # noqa: BLE001
             err = exc
             time.sleep(1.5 * (i + 1))
@@ -52,7 +61,7 @@ def page_image(base, title):
     for p in (d.get("query") or {}).get("pages", {}).values():
         if "missing" in p or "invalid" in p:
             return None
-        t = p.get("original") or p.get("thumbnail")
+        t = p.get("thumbnail") or p.get("original")
         if t:
             return t["source"], p.get("title", title)
     return None
@@ -75,6 +84,8 @@ def find_image(entry):
         entry = {"paginas": entry}
     out = []
     for wiki, base in WIKIS:
+        if wiki in BLOCKED:
+            continue
         try:
             if entry.get("archivo"):
                 r = file_url(base, entry["archivo"])
@@ -86,6 +97,9 @@ def find_image(entry):
                 if r:
                     return wiki, r[1], r[0]
         except Exception as exc:  # noqa: BLE001
+            if isinstance(exc, urllib.error.HTTPError) and exc.code in (403, 429):
+                BLOCKED.add(wiki)
+                print(f"  {wiki} nos rechaza ({exc.code}): se usa la otra", flush=True)
             out.append(f"{wiki}: {exc}")
     raise RuntimeError("sin imagen (" + "; ".join(out) + ")" if out else "sin imagen")
 
