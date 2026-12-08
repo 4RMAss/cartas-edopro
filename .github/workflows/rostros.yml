@@ -33,7 +33,7 @@ jobs:
 
       - name: Preparar
         run: |
-          pip install -q opencv-python-headless pillow numpy
+          pip install -q "opencv-python-headless<5" pillow numpy
           curl -sSL -o /tmp/lbpcascade_animeface.xml https://raw.githubusercontent.com/nagadomi/lbpcascade_animeface/master/lbpcascade_animeface.xml
 
       - name: Bajar y recortar los rostros
