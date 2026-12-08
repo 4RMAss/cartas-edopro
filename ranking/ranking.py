@@ -62,7 +62,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.34"
+VERSION = "3.35"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -77,6 +77,7 @@ TEST_WORDS = re.compile(r"prueba|test|pr[aá]ctica", re.I)
 DISCONNECT_FREE_UNTIL = 1795214049
 
 MSG_WIN = 5
+MSG_NEW_TURN = 40
 MSG_OLD_REPLAY = 231  # dentro va la repetición antigua (YRP), con los decks
 REASONS = {
     0x00: "Rendición",
@@ -137,7 +138,7 @@ def read_decks(yrp, counts):
 
 
 def parse_replay(path):
-    """Devuelve (timestamp, nombres0, nombres1, ganador, razón, decks0, decks1)."""
+    """Devuelve (timestamp, nombres0, nombres1, ganador, razón, decks0, decks1, turnos)."""
     data = open(path, "rb").read()
     if len(data) < HEADER.size:
         raise ValueError("archivo demasiado corto")
@@ -151,11 +152,14 @@ def parse_replay(path):
     pos += 8  # duelFlags
     winner, reason = None, None
     decks = [[], []]
+    turns = 0
     while pos + 5 <= len(body):
         mtype = body[pos]
         (length,) = struct.unpack_from("<I", body, pos + 1)
         pos += 5
-        if mtype == MSG_WIN and length >= 2:
+        if mtype == MSG_NEW_TURN:
+            turns += 1
+        elif mtype == MSG_WIN and length >= 2:
             winner, reason = body[pos], body[pos + 1]
         elif mtype == MSG_OLD_REPLAY:
             try:
@@ -163,7 +167,7 @@ def parse_replay(path):
             except Exception:
                 decks = [[], []]
         pos += length
-    return ts, teams[0], teams[1], winner, reason, decks[0], decks[1]
+    return ts, teams[0], teams[1], winner, reason, decks[0], decks[1], turns
 
 
 # ---------------------------------------------------------------- personajes
@@ -511,6 +515,8 @@ def init_db():
         for col in ("decks0", "decks1"):
             if col not in cols:
                 con.execute(f"alter table duels add column {col} text default '[]'")
+        if "turns" not in cols:  # turnos del duelo (desempate en torneos); -1 = no se pudo leer
+            con.execute("alter table duels add column turns integer")
         con.execute("create table if not exists bad(file text primary key, error text)")
         con.execute("create table if not exists signups(tid text, key text, name text, ts integer, "
                     "primary key(tid, key))")
@@ -544,11 +550,11 @@ def scan_once():
                 continue
             if fn not in known and now - mtime > 5:
                 try:
-                    ts, t0, t1, w, r, d0, d1 = parse_replay(path)
-                    con.execute("insert into duels(file,ts,team0,team1,winner,reason,decks0,decks1) "
-                                "values (?,?,?,?,?,?,?,?)",
+                    ts, t0, t1, w, r, d0, d1, turns = parse_replay(path)
+                    con.execute("insert into duels(file,ts,team0,team1,winner,reason,decks0,decks1,turns) "
+                                "values (?,?,?,?,?,?,?,?,?)",
                                 (fn, ts or int(mtime), json.dumps(t0, ensure_ascii=False),
-                                 json.dumps(t1, ensure_ascii=False), w, r, json.dumps(d0), json.dumps(d1)))
+                                 json.dumps(t1, ensure_ascii=False), w, r, json.dumps(d0), json.dumps(d1), turns))
                 except Exception as exc:  # repetición rota: se apunta y no se vuelve a intentar
                     con.execute("insert or ignore into bad values (?,?)", (fn, str(exc)[:200]))
             # limpieza de repeticiones viejas (los resultados se quedan en la base de datos)
@@ -557,6 +563,13 @@ def scan_once():
                     os.remove(path)
                 except OSError:
                     pass
+        # duelos guardados antes de contar los turnos: se leen de su repetición (unos cuantos por vuelta)
+        for (fn,) in con.execute("select file from duels where turns is null limit 300").fetchall():
+            try:
+                turns = parse_replay(os.path.join(REPLAYS, fn))[7]
+            except Exception:
+                turns = -1
+            con.execute("update duels set turns=? where file=?", (turns, fn))
     free_space_cleanup(known)
 
 
@@ -1151,7 +1164,7 @@ def stats(duels, start=None, end=None):
 
     def row(table, key, display):
         return table.setdefault(key, {"name": display, "w": 0, "l": 0, "d": 0, "spell": Counter(),
-                                      "fav": Counter(), "pts": None, "res": []})
+                                      "fav": Counter(), "pts": None, "res": [], "turns": 0})
 
     def char_pts(c):
         s = chars.get(c)
@@ -1237,10 +1250,12 @@ def stats(duels, start=None, end=None):
                     if c:
                         t["wchars"][k] = c
             ures = ["d" if d["final"] == 2 else ("w" if d["final"] == s_ else "l") for s_ in (0, 1)]
+            dturns = max(d.get("turns") or 0, 0)  # turnos del duelo (desempate)
             for u, r_ in zip(units, ures):
                 tr = row(t["table"], u.lower(), u)
                 tr["spell"][u] += 1
                 tr[r_] += 1
+                tr["turns"] += dturns
             group_phase = t["format"] in ("grupos", "grupos+eliminacion") and (
                 t["ko_start"] is None or d["ts"] < t["ko_start"])
             d["phase"] = ""
@@ -1253,6 +1268,7 @@ def stats(duels, start=None, end=None):
                         gr = row(t["gtables"][g], u.lower(), u)
                         gr["spell"][u] += 1
                         gr[r_] += 1
+                        gr["turns"] += dturns
             elif t["format"] in ("eliminacion", "grupos+eliminacion"):
                 d["phase"] = "Eliminatoria"
                 if d["final"] in (0, 1):
@@ -1279,7 +1295,8 @@ def stats(duels, start=None, end=None):
         if by_points:
             rows.sort(key=lambda s: (-s["points"], -s["w"], s["l"], s["name"].lower()))
         else:
-            rows.sort(key=lambda s: (-s["tpts"], -s["w"], s["l"], s["name"].lower()))
+            # liga y grupos: si empatan en todo, pasa el que menos turnos acumuló en el torneo
+            rows.sort(key=lambda s: (-s["tpts"], -s["w"], s["l"], s["turns"], s["name"].lower()))
         return rows
 
     prow = [s for s in finish(players) if s["total"]]
@@ -1857,14 +1874,18 @@ def tour_summary(t):
     return info
 
 
+TIE_NOTE = ("Si empatan en puntos, victorias y derrotas, va primero el que menos turnos acumuló "
+            "en sus duelos del torneo.")
+
+
 def league_table(rows, qualify=0, pchars=None):
     if not rows:
         return '<p class="sub">Sin participantes.</p>'
     pchars = pchars or {}
-    head = '<tr><th>#</th><th>Jugador</th><th>Pts</th><th>V</th><th>D</th><th>E</th><th>Duelos</th></tr>'
+    head = '<tr><th>#</th><th>Jugador</th><th>Pts</th><th>V</th><th>D</th><th>E</th><th>Duelos</th><th>Turnos</th></tr>'
     trs = "".join(f'<tr class="top{i}"><td>{i}{" ✓" if qualify and i <= qualify else ""}</td>'
                   f'<td class="n">{avatar(pchars.get(r["name"].lower()))}{html.escape(r["name"])}</td><td class="p">{r["tpts"]}</td><td>{r["w"]}</td>'
-                  f'<td>{r["l"]}</td><td>{r["d"]}</td><td>{r["total"]}</td></tr>' for i, r in enumerate(rows, 1))
+                  f'<td>{r["l"]}</td><td>{r["d"]}</td><td>{r["total"]}</td><td>{r["turns"]}</td></tr>' for i, r in enumerate(rows, 1))
     return f"<table>{head}{trs}</table>"
 
 
@@ -1874,7 +1895,8 @@ def tournament_body(t):
         q = t["qualify"] if t["format"] == "grupos+eliminacion" else 0
         boxes = "".join(f'<div><h3 style="margin:.4em 0">Grupo {html.escape(g)}</h3>{league_table(rows, q, t["pchars"])}</div>'
                         for g, rows in t["group_rows"].items())
-        note = (f'<p class="sub">✓ = clasifica a la eliminatoria ({q} por grupo).</p>' if q else "")
+        note = (f'<p class="sub">✓ = clasifica a la eliminatoria ({q} por grupo). {TIE_NOTE}</p>' if q
+                else f'<p class="sub">{TIE_NOTE}</p>')
         parts.append(f'<h2>Fase de grupos</h2>{note}<div class="groups">{boxes}</div>')
     if t["format"] in ("eliminacion", "grupos+eliminacion"):
         when = (f' <span class="muted">(desde el {html.escape(t["ko_txt"])})</span>'
@@ -1882,7 +1904,7 @@ def tournament_body(t):
         parts.append(f'<h2>Eliminatoria{when}</h2><p class="sub">Al mejor de {t["bo"]}: pasa quien gane '
                      f'{t["bo"] // 2 + 1} duelo(s) primero.</p>{bracket_html(t)}')
     if t["format"] == "liga":
-        parts.append(f'<h2>Tabla</h2><p class="sub">3 puntos por victoria y 1 por empate.</p>{league_table(t["rows"], 0, t["pchars"])}')
+        parts.append(f'<h2>Tabla</h2><p class="sub">3 puntos por victoria y 1 por empate. {TIE_NOTE}</p>{league_table(t["rows"], 0, t["pchars"])}')
     return "".join(parts)
 
 
