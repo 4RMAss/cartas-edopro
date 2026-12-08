@@ -1,0 +1,62 @@
+name: Rostros de personajes
+
+# Baja de Yugipedia (o yugioh.fandom.com) la imagen de cada personaje del ranking, recorta su cara y la
+# guarda en ranking/personajes_img.json. Se ejecuta al cambiar ranking/rostros.json o a mano
+# (Actions > Rostros de personajes > Run workflow), donde se puede indicar solo algunos personajes.
+
+on:
+  workflow_dispatch:
+    inputs:
+      personajes:
+        description: 'Solo estos personajes (separados por comas). Vacío = todos.'
+        required: false
+        default: ''
+  push:
+    branches: [main]
+    paths:
+      - 'ranking/rostros.json'
+      - 'tools/rostros.py'
+      - '.github/workflows/rostros.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: rostros
+  cancel-in-progress: false
+
+jobs:
+  rostros:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Preparar
+        run: |
+          pip install -q opencv-python-headless pillow numpy
+          curl -sSL -o /tmp/lbpcascade_animeface.xml https://raw.githubusercontent.com/nagadomi/lbpcascade_animeface/master/lbpcascade_animeface.xml
+
+      - name: Bajar y recortar los rostros
+        env:
+          ROSTROS_SOLO: ${{ github.event.inputs.personajes }}
+        run: python3 tools/rostros.py /tmp/lbpcascade_animeface.xml
+
+      - name: Muestra para revisar
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rostros-muestra
+          path: |
+            rostros_muestra.jpg
+            rostros_informe.json
+          if-no-files-found: ignore
+
+      - name: Guardar en el repositorio
+        run: |
+          git config user.name "4RMAss"
+          git config user.email "4RMAss@users.noreply.github.com"
+          git add ranking/personajes_img.json
+          if git diff --cached --quiet; then echo "Nada que subir"; exit 0; fi
+          git commit -m "Rostros de personajes desde Yugipedia"
+          git pull -q --rebase origin main
+          git push origin HEAD:main

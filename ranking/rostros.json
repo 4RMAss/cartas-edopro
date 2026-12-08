@@ -1,0 +1,520 @@
+{
+ "_ayuda": "Rostros de los personajes para la página del ranking. Para cada personaje, las páginas de Yugipedia (o de yugioh.fandom.com) de donde se saca su imagen, en orden de preferencia. La acción «Rostros de personajes» baja la imagen, busca la cara, la recorta y la guarda en personajes_img.json. Para elegir una imagen concreta: {\"archivo\": \"Nombre del archivo.png\"}; para recortar a mano: {\"foco\": [x, y, ancho]} (de 0 a 1).",
+ "personajes": {
+  "A.I.": [
+   "Ai (character)",
+   "Ai (VRAINS)",
+   "A.I."
+  ],
+  "Adrian": [
+   "Adrian Gecko"
+  ],
+  "Adrian (Manga)": [
+   "Adrian Gecko (manga)",
+   "Adrian Gecko"
+  ],
+  "Aigami": [
+   "Aigami"
+  ],
+  "Akiza": [
+   "Akiza Izinski"
+  ],
+  "Akiza (Manga)": [
+   "Akiza Izinski (manga)",
+   "Aki Izayoi (manga)",
+   "Akiza Izinski"
+  ],
+  "Albert": [
+   "Dr. Eisenstein"
+  ],
+  "Alexis": [
+   "Alexis Rhodes"
+  ],
+  "Alexis (Manga)": [
+   "Alexis Rhodes (manga)",
+   "Asuka Tenjoin (manga)",
+   "Alexis Rhodes"
+  ],
+  "Alister": [
+   "Alister"
+  ],
+  "Alito": [
+   "Alito"
+  ],
+  "Anna": [
+   "Anna Kaboom"
+  ],
+  "Aporia": [
+   "Aporia"
+  ],
+  "Aster": [
+   "Aster Phoenix"
+  ],
+  "Aster (Manga)": [
+   "Aster Phoenix (manga)",
+   "Edo Phoenix (manga)",
+   "Aster Phoenix"
+  ],
+  "Astral": [
+   "Astral"
+  ],
+  "Atem": [
+   "Atem"
+  ],
+  "Atem (Manga)": [
+   "Dark Yugi",
+   "Atem (manga)",
+   "Atem"
+  ],
+  "Atticus": [
+   "Atticus Rhodes"
+  ],
+  "Atticus (Manga)": [
+   "Atticus Rhodes (manga)",
+   "Atticus Rhodes"
+  ],
+  "Axel": [
+   "Axel Brodie"
+  ],
+  "Bakura": [
+   "Yami Bakura",
+   "Ryo Bakura"
+  ],
+  "Bakura (Manga)": [
+   "Dark Bakura",
+   "Bakura Ryou (manga)",
+   "Yami Bakura"
+  ],
+  "Bastion": [
+   "Bastion Misawa"
+  ],
+  "Bastion (Manga)": [
+   "Bastion Misawa (manga)",
+   "Bastion Misawa"
+  ],
+  "Battle Beast": [
+   "Battle Beast"
+  ],
+  "Blue Angel": [
+   "Skye Zaizen",
+   "Blue Angel"
+  ],
+  "Brron": [
+   "Brron, Mad King of Dark World (character)",
+   "Brron"
+  ],
+  "Bruno": [
+   "Bruno"
+  ],
+  "Camula": [
+   "Camula"
+  ],
+  "Carly": [
+   "Carly Carmine"
+  ],
+  "Chazz": [
+   "Chazz Princeton"
+  ],
+  "Chazz (Manga)": [
+   "Chazz Princeton (manga)",
+   "Chazz Princeton"
+  ],
+  "Chojiro": [
+   "Chojiro Tokumatsu"
+  ],
+  "Crow": [
+   "Crow Hogan"
+  ],
+  "Crow (Manga)": [
+   "Crow Hogan (manga)",
+   "Crow Hogan"
+  ],
+  "Crowler": [
+   "Vellian Crowler"
+  ],
+  "Darkness": [
+   "Darkness (character)",
+   "Darkness"
+  ],
+  "Dartz": [
+   "Dartz"
+  ],
+  "Declan": [
+   "Declan Akaba"
+  ],
+  "Declan (Manga)": [
+   "Declan Akaba (manga)",
+   "Declan Akaba"
+  ],
+  "Dennis": [
+   "Dennis McField"
+  ],
+  "Dextra": [
+   "Dextra"
+  ],
+  "E'rah": [
+   "E'rah"
+  ],
+  "Gekko": [
+   "Gekko Tenma"
+  ],
+  "Girag": [
+   "Girag"
+  ],
+  "Gongenzaka": [
+   "Noboru Gongenzaka",
+   "Gong Strong"
+  ],
+  "Graddy": [
+   "Grady"
+  ],
+  "Grimley": [
+   "Lucien Grimley"
+  ],
+  "Hasselberry": [
+   "Tyranno Hassleberry"
+  ],
+  "Howard X Miller": [
+   "Howard X Miller",
+   "Howard Miller"
+  ],
+  "Isaac": [
+   "Isaac (character)",
+   "Isaac"
+  ],
+  "Jack Atlas": [
+   "Jack Atlas"
+  ],
+  "Jack Atlas (Manga)": [
+   "Jack Atlas (manga)",
+   "Jack Atlas"
+  ],
+  "Jaden": [
+   "Jaden Yuki"
+  ],
+  "Jaden (Manga)": [
+   "Jaden Yuki (manga)",
+   "Judai Yuki (manga)",
+   "Jaden Yuki"
+  ],
+  "Jesse": [
+   "Jesse Anderson"
+  ],
+  "Jim": [
+   "Jim Crocodile Cook"
+  ],
+  "Joey": [
+   "Joey Wheeler"
+  ],
+  "Joey (Manga)": [
+   "Katsuya Jonouchi (manga)",
+   "Joey Wheeler"
+  ],
+  "Julia": [
+   "Julia Krystal"
+  ],
+  "Kaiba": [
+   "Seto Kaiba"
+  ],
+  "Kaiba (Manga)": [
+   "Seto Kaiba (manga)",
+   "Seto Kaiba"
+  ],
+  "Kalin Kessler": [
+   "Kalin Kessler"
+  ],
+  "Kalin Kessler (Manga)": [
+   "Kalin Kessler (manga)",
+   "Kalin Kessler"
+  ],
+  "Kite": [
+   "Kite Tenjo"
+  ],
+  "Kite (Manga)": [
+   "Kite Tenjo (manga)",
+   "Kaito Tenjo (manga)",
+   "Kite Tenjo"
+  ],
+  "Koyo": [
+   "Koyo Hibiki"
+  ],
+  "Kyoji": [
+   "Kyoji Yagumo"
+  ],
+  "Leo": [
+   "Leo (5D's)",
+   "Leo (character)",
+   "Leo"
+  ],
+  "Leo & Luna (Manga)": [
+   "Luna (manga)",
+   "Leo (manga)",
+   "Luna (5D's)"
+  ],
+  "Leon": [
+   "Leon Wilson"
+  ],
+  "Light of Destruction": [
+   "Light of Destruction"
+  ],
+  "Luna": [
+   "Luna (5D's)",
+   "Luna (character)",
+   "Luna"
+  ],
+  "Mai": [
+   "Mai Valentine"
+  ],
+  "Marik": [
+   "Marik Ishtar"
+  ],
+  "Mizael": [
+   "Mizael"
+  ],
+  "Nistro": [
+   "Nistro"
+  ],
+  "Noah": [
+   "Noah Kaiba"
+  ],
+  "Orlando": [
+   "Orlando"
+  ],
+  "Pegasus": [
+   "Maximillion Pegasus"
+  ],
+  "Quattro": [
+   "Quattro"
+  ],
+  "Quinton": [
+   "Quinton"
+  ],
+  "Rafael": [
+   "Rafael"
+  ],
+  "Rebecca": [
+   "Rebecca Hawkins"
+  ],
+  "Red Pepper": [
+   "Reed Pepper"
+  ],
+  "Reggie": [
+   "Reggie MacKenzie"
+  ],
+  "Revolver": [
+   "Revolver",
+   "Ryoken Kogami"
+  ],
+  "Rex Goodwin": [
+   "Rex Goodwin"
+  ],
+  "Rex Goodwin (Manga)": [
+   "Rex Goodwin (manga)",
+   "Rex Goodwin"
+  ],
+  "Rex Raptor": [
+   "Rex Raptor"
+  ],
+  "Rio": [
+   "Rio Kastle"
+  ],
+  "Roman": [
+   "Roman Goodwin"
+  ],
+  "Roman (Manga)": [
+   "Roman Goodwin (manga)",
+   "Roman Goodwin"
+  ],
+  "Ruri": [
+   "Ruri Kurosaki"
+  ],
+  "Sarina": [
+   "Sarina"
+  ],
+  "Sartorius": [
+   "Sartorius Kumar",
+   "Sartorius"
+  ],
+  "Sawatari": [
+   "Sylvio Sawatari"
+  ],
+  "Sayer": [
+   "Sayer"
+  ],
+  "Sect": [
+   "Sect Ijuin",
+   "Sect"
+  ],
+  "Security": [
+   "Sector Security"
+  ],
+  "Seeker": [
+   "Rare Hunter (character)"
+  ],
+  "Serena": [
+   "Celina",
+   "Serena (ARC-V)",
+   "Serena"
+  ],
+  "Sergey": [
+   "Sergey Volkov"
+  ],
+  "Shark": [
+   "Reginald Kastle"
+  ],
+  "Shark (Manga)": [
+   "Reginald Kastle (manga)",
+   "Ryoga Kamishiro (manga)",
+   "Reginald Kastle"
+  ],
+  "Shinji": [
+   "Shinji Weber"
+  ],
+  "Shun": [
+   "Shun Kurosaki",
+   "Shay Obsidian"
+  ],
+  "Sora": [
+   "Sora Perse"
+  ],
+  "Sora (Manga)": [
+   "Sora Perse (manga)",
+   "Sora Perse"
+  ],
+  "Soulburner": [
+   "Theodore Hamilton",
+   "Soulburner"
+  ],
+  "Supreme King (Hao)": [
+   "Supreme King"
+  ],
+  "Syrus": [
+   "Syrus Truesdale"
+  ],
+  "Syrus (Manga)": [
+   "Syrus Truesdale (manga)",
+   "Syrus Truesdale"
+  ],
+  "T-Bone": [
+   "T-Bone"
+  ],
+  "Tea": [
+   "Téa Gardner"
+  ],
+  "Team Ragnarok": [
+   "Team Ragnarok"
+  ],
+  "Team Taiyo": [
+   "Team Taiyo"
+  ],
+  "Team Unicorn": [
+   "Team Unicorn"
+  ],
+  "The Big Five": [
+   "Big Five"
+  ],
+  "Tragoedia": [
+   "Tragoedia"
+  ],
+  "Trey": [
+   "Trey"
+  ],
+  "Tristan": [
+   "Tristan Taylor"
+  ],
+  "Trudge": [
+   "Tetsu Trudge"
+  ],
+  "Trueman": [
+   "Trueman"
+  ],
+  "Tyler Sisters": [
+   "Tyler Sisters"
+  ],
+  "Vector": [
+   "Vector (character)",
+   "Vector"
+  ],
+  "Vetrix": [
+   "Vetrix"
+  ],
+  "Viper": [
+   "Thelonious Viper",
+   "Viper"
+  ],
+  "Weebel": [
+   "Weebel"
+  ],
+  "Yako": [
+   "Yako Tenma"
+  ],
+  "Yami Marik": [
+   "Yami Marik"
+  ],
+  "Yami Marik (Manga)": [
+   "Dark Marik",
+   "Yami Marik (manga)",
+   "Yami Marik"
+  ],
+  "Yubel": [
+   "Yubel (character)",
+   "Yubel"
+  ],
+  "Yugi": [
+   "Yugi Muto"
+  ],
+  "Yugi (Manga)": [
+   "Yugi Mutou (manga)",
+   "Yugi Muto"
+  ],
+  "Yugo": [
+   "Yugo"
+  ],
+  "Yuma": [
+   "Yuma Tsukumo"
+  ],
+  "Yuma (Manga)": [
+   "Yuma Tsukumo (manga)",
+   "Yuma Tsukumo"
+  ],
+  "Yuri": [
+   "Yuri (ARC-V)",
+   "Yuri (character)",
+   "Yuri"
+  ],
+  "Yusaku": [
+   "Yusaku Fujiki"
+  ],
+  "Yusei": [
+   "Yusei Fudo"
+  ],
+  "Yusei (Manga)": [
+   "Yusei Fudo (manga)",
+   "Yusei Fudo"
+  ],
+  "Yuto": [
+   "Yuto"
+  ],
+  "Yuya": [
+   "Yuya Sakaki"
+  ],
+  "Yuya (Manga)": [
+   "Yuya Sakaki (manga)",
+   "Yuya Sakaki"
+  ],
+  "Z-ARC": [
+   "Zarc",
+   "Z-ARC (character)",
+   "Z-ARC"
+  ],
+  "Zane": [
+   "Zane Truesdale"
+  ],
+  "Zigfried": [
+   "Zigfried von Schroeder"
+  ],
+  "Zuzu": [
+   "Zuzu Boyle"
+  ]
+ }
+}
