@@ -62,7 +62,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.40"
+VERSION = "3.41"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -2715,13 +2715,15 @@ def render_player(params):
 
 ADMIN_TOUR_JS = r"""
 (function(){
-var PL=__PL__,CH=__CH__;
+var PL=__PL__,CH=__CH__,ALR=__AL__,AL={},ALK=Object.keys(ALR);ALK.forEach(function(k){AL[nz(k)]=ALR[k]});
 function $(i){return document.getElementById(i)}
 function nz(s){return (s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]/g,'')}
 function lev(a,b){var m=a.length,n=b.length,d=[],i,j;for(i=0;i<=n;i++)d[i]=i;for(i=1;i<=m;i++){var p=d[0];d[0]=i;
 for(j=1;j<=n;j++){var t=d[j];d[j]=Math.min(d[j]+1,d[j-1]+1,p+(a[i-1]===b[j-1]?0:1));p=t}}return d[n]}
 function ratio(a,b){a=nz(a);b=nz(b);if(!a||!b)return 0;return 1-lev(a,b)/Math.max(a.length,b.length)}
-function best(s,list,sub){var a=nz(s),bi='',bs=0;list.forEach(function(x){var r=ratio(s,x),b=nz(x);if(sub&&b.length>=4&&a.length>b.length&&a.indexOf(b)>=0)r=Math.max(r,0.8+0.2*b.length/a.length);if(r>bs){bs=r;bi=x}});return [bi,bs]}
+function best(s,list,sub){var a=nz(s),bi='',bs=0;var L=list===CH?list.concat(ALK):list;L.forEach(function(x){var r=ratio(s,x),b=nz(x);if(sub&&b.length>=4&&a.length>b.length&&a.indexOf(b)>=0)r=Math.max(r,0.8+0.2*b.length/a.length);if(r>bs||(r===bs&&r>0&&AL[b])){bs=r;bi=x}});
+/* otros nombres del mismo personaje (tiers.json "alias"): «Astro» es Aster, no Astral */
+if(list===CH&&AL[nz(bi)])bi=AL[nz(bi)];return [bi,bs]}
 var tab=$('t_tab');
 function st(m){$('t_st').textContent=m}
 function num(){[].forEach.call(tab.rows,function(r,k){if(k)r.cells[0].textContent=k})}
@@ -2862,7 +2864,8 @@ def admin_tournaments_html(duels, tours, allp):
         return f'<datalist id="{i}">' + "".join(f'<option value="{html.escape(x)}">' for x in items) + "</datalist>"
 
     js = (ADMIN_TOUR_JS.replace("__PL__", json.dumps(players, ensure_ascii=False).replace("</", "<\\/"))
-          .replace("__CH__", json.dumps(chars, ensure_ascii=False).replace("</", "<\\/")))
+          .replace("__CH__", json.dumps(chars, ensure_ascii=False).replace("</", "<\\/"))
+          .replace("__AL__", json.dumps(load_json(TIERS, {}).get("alias") or {}, ensure_ascii=False).replace("</", "<\\/")))
     form = f"""<h2 id="torneos">🏆 Crear torneo desde una imagen</h2>
 <p class="sub">Carga la imagen con los participantes y sus personajes: la página lee los nombres y tú los revisas.
 Con «Ver enfrentamientos» ves quién juega contra quién y puedes cambiarlo a mano antes de crear el torneo.</p>
