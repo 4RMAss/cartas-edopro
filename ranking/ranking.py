@@ -62,7 +62,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.36"
+VERSION = "3.37"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -1585,6 +1585,18 @@ border:2px solid #ffd56b;box-sizing:border-box;vertical-align:middle}
 .champ{display:flex;gap:12px;align-items:center;background:#3a3216;border-radius:12px;padding:10px 12px;margin:10px 0}
 .champ .who{font-size:1.1rem;font-weight:800;color:#ffe9a8}.champ .pics{display:flex;gap:6px}
 .podium .pics{display:flex;gap:6px;justify-content:center;margin-bottom:4px}
+.stairs{display:flex;align-items:flex-end;justify-content:center;gap:6px;max-width:520px;margin:8px auto 14px}
+.stairs .col{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center}
+.stairs .pics{display:flex;gap:4px;justify-content:center;margin-bottom:4px}
+.stairs .pics .avbig{width:62px;height:62px;border-radius:12px}
+.stairs .medal{font-size:1.7rem;line-height:1.1}
+.stairs .who{font-weight:800;text-align:center;font-size:.9rem;padding:2px 2px 6px;overflow-wrap:anywhere}
+.stairs .step{width:100%;box-sizing:border-box;border-radius:10px 10px 0 0;display:flex;justify-content:center;
+padding-top:8px;font-size:1.7rem;font-weight:900;box-shadow:inset 0 -6px 0 rgba(0,0,0,.18)}
+.stairs .p1 .step{height:125px;background:linear-gradient(#ffe08a,#c2911f);color:#3a2a00}
+.stairs .p2 .step{height:88px;background:linear-gradient(#eef1f7,#9099ad);color:#262c3a}
+.stairs .p3 .step{height:60px;background:linear-gradient(#efb27a,#94592a);color:#3a2210}
+.stairs .p1 .who{color:#ffe9a8;font-size:1.02rem}
 .how{font-size:.84rem;color:#c9d3f2;margin-top:3px}.how.chk{color:#ffb3b3}
 form.sign{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}form.sign input{flex:1;min-width:150px;background:#0f1320;
 color:#e8ecf5;border:1px solid #3c4878;border-radius:7px;padding:7px}
@@ -2005,29 +2017,29 @@ def render_tournament(params):
 
 # ---------------------------------------------------------------- salón de la fama automático
 def tour_podium(t):
-    """Podio de un torneo terminado: 1.º, 2.º y 3.º (en eliminatoria, los que perdieron en semifinal)."""
+    """Podio de un torneo terminado: 1.º el campeón, 2.º el que perdió la final (o el 2.º de la tabla) y
+    3.º el que más puntos y victorias consiguió en el torneo entre los demás (si empatan, el de menos turnos)."""
     champ = tour_champion(t)
     if not champ:
         return []
-    second, third = "", []
+    second = ""
     if t.get("bracket"):
-        rounds = t["bracket"]
-        final = rounds[-1][0]
+        final = t["bracket"][-1][0]
         if final["winner"]:
             second = final["b"] if final["winner"] == final["a"] else final["a"]
-        if len(rounds) >= 2:
-            for m in rounds[-2]:
-                if m["winner"] and m["a"] not in (None, BYE) and m["b"] not in (None, BYE):
-                    third.append(m["b"] if m["winner"] == m["a"] else m["a"])
     else:
-        rows = [r for r in t["rows"] if r["total"] and r["name"] != champ]
+        rows = [r for r in t["rows"] if r["total"] and r["name"].lower() != champ.lower()]
         second = rows[0]["name"] if rows else ""
-        third = [rows[1]["name"]] if len(rows) > 1 else []
+    if second in (None, BYE):
+        second = ""
+    taken = {champ.lower(), second.lower()}
+    rest = sorted((r for r in t["rows"] if r["total"] and r["name"].lower() not in taken),
+                  key=lambda r: (-r["tpts"], -r["w"], r["turns"], r["name"].lower()))
     out = [["🥇", champ]]
-    if second and second not in (None, BYE):
+    if second:
         out.append(["🥈", second])
-    if third:
-        out.append(["🥉", " & ".join(x for x in third if x)])
+    if rest:
+        out.append(["🥉", rest[0]["name"]])
     return out
 
 
@@ -2408,11 +2420,18 @@ def salon_html(all_tours):
     if not cats and not last.get("podio"):
         return ""
     champ_pics = "".join(avatar(c, "avbig") for c in last.get("personajes") or [])
-    podium = "".join(f'<div>{f"<div class=pics>{champ_pics}</div>" if i == 0 and champ_pics else ""}'
-                     f'<span>{html.escape(str(m))}</span>{html.escape(str(n))}</div>'
-                     for i, (m, n) in enumerate(last.get("podio") or []))
+    places = list(last.get("podio") or [])[:3]
+
+    def step(i):
+        m, n = places[i]
+        pics = f'<div class="pics">{champ_pics}</div>' if i == 0 and champ_pics else ""
+        return (f'<div class="col p{i + 1}">{pics}<div class="medal">{html.escape(str(m))}</div>'
+                f'<div class="who">{html.escape(str(n))}</div><div class="step">{i + 1}</div></div>')
+
+    # escalera: 2.º a la izquierda, el campeón en el escalón más alto al centro y 3.º a la derecha
+    podium = "".join(step(i) for i in (1, 0, 2) if i < len(places))
     podium_html = (f'<p class="sub">Resultados del último torneo{": " + html.escape(last["nombre"]) if last.get("nombre") and last["nombre"] != "Último torneo" else ""}</p>'
-                   f'<div class="podium">{podium}</div>' if podium else "")
+                   f'<div class="stairs">{podium}</div>' if podium else "")
 
     def stars(n):
         n = int(n)
