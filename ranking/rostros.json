@@ -1,11 +1,18 @@
 {
  "_ayuda": "Rostros de los personajes para la página del ranking. Para cada personaje, las páginas de Yugipedia (o de yugioh.fandom.com) de donde se saca su imagen, en orden de preferencia. La acción «Rostros de personajes» baja la imagen, busca la cara, la recorta y la guarda en personajes_img.json. Para elegir una imagen concreta: {\"archivo\": \"Nombre del archivo.png\"}; para recortar a mano: {\"foco\": [x, y, ancho]} (de 0 a 1).",
  "personajes": {
-  "A.I.": [
-   "Ai (character)",
-   "Ai (VRAINS)",
-   "A.I."
-  ],
+  "A.I.": {
+   "paginas": [
+    "Ai (character)",
+    "Ai (VRAINS)",
+    "A.I."
+   ],
+   "foco": [
+    0.73,
+    0.4,
+    0.3
+   ]
+  },
   "Adrian": [
    "Adrian Gecko"
   ],
@@ -112,9 +119,16 @@
   "Carly": [
    "Carly Carmine"
   ],
-  "Chazz": [
-   "Chazz Princeton"
-  ],
+  "Chazz": {
+   "paginas": [
+    "Chazz Princeton"
+   ],
+   "foco": [
+    0.75,
+    0.38,
+    0.35
+   ]
+  },
   "Chazz (Manga)": [
    "Chazz Princeton (manga)",
    "Chazz Princeton"
@@ -122,9 +136,16 @@
   "Chojiro": [
    "Chojiro Tokumatsu"
   ],
-  "Crow": [
-   "Crow Hogan"
-  ],
+  "Crow": {
+   "paginas": [
+    "Crow Hogan"
+   ],
+   "foco": [
+    0.7,
+    0.2,
+    0.25
+   ]
+  },
   "Crow (Manga)": [
    "Crow Hogan (manga)",
    "Crow Hogan"
@@ -181,9 +202,16 @@
   "Isaac": {
    "quitar": true
   },
-  "Jack Atlas": [
-   "Jack Atlas"
-  ],
+  "Jack Atlas": {
+   "paginas": [
+    "Jack Atlas"
+   ],
+   "foco": [
+    0.14,
+    0.35,
+    0.28
+   ]
+  },
   "Jack Atlas (Manga)": [
    "Jack Atlas (manga)",
    "Jack Atlas"
@@ -215,10 +243,17 @@
   "Kaiba": [
    "Seto Kaiba"
   ],
-  "Kaiba (Manga)": [
-   "Seto Kaiba (manga)",
-   "Seto Kaiba"
-  ],
+  "Kaiba (Manga)": {
+   "paginas": [
+    "Seto Kaiba (manga)",
+    "Seto Kaiba"
+   ],
+   "foco": [
+    0.58,
+    0.22,
+    0.42
+   ]
+  },
   "Kalin Kessler": [
    "Kalin Kessler"
   ],
@@ -250,9 +285,16 @@
    "Leo (manga)",
    "Luna (5D's)"
   ],
-  "Leon": [
-   "Leon Wilson"
-  ],
+  "Leon": {
+   "paginas": [
+    "Leon Wilson"
+   ],
+   "foco": [
+    0.52,
+    0.45,
+    0.45
+   ]
+  },
   "Light of Destruction": {
    "quitar": true
   },
@@ -261,9 +303,16 @@
    "Luna (character)",
    "Luna"
   ],
-  "Mai": [
-   "Mai Valentine"
-  ],
+  "Mai": {
+   "paginas": [
+    "Mai Valentine"
+   ],
+   "foco": [
+    0.5,
+    0.3,
+    0.5
+   ]
+  },
   "Marik": [
    "Marik Ishtar"
   ],
@@ -279,9 +328,16 @@
   "Orlando": [
    "Orlando"
   ],
-  "Pegasus": [
-   "Maximillion Pegasus"
-  ],
+  "Pegasus": {
+   "paginas": [
+    "Maximillion Pegasus"
+   ],
+   "foco": [
+    0.5,
+    0.55,
+    0.4
+   ]
+  },
   "Quattro": [
    "Quattro"
   ],
@@ -384,6 +440,9 @@
    "Soulburner"
   ],
   "Supreme King (Hao)": [
+   "Supreme King (Duel Links)",
+   "Supreme King Jaden",
+   "Supreme King (Tag Force)",
    "Supreme King"
   ],
   "Syrus": [
@@ -412,6 +471,8 @@
    "Big Five"
   ],
   "Tragoedia": [
+   "Tragoedia (character)",
+   "Tragoedia (anime)",
    "Tragoedia"
   ],
   "Trey": [
@@ -461,10 +522,17 @@
   "Yugi": [
    "Yugi Muto"
   ],
-  "Yugi (Manga)": [
-   "Yugi Mutou (manga)",
-   "Yugi Muto"
-  ],
+  "Yugi (Manga)": {
+   "paginas": [
+    "Yugi Mutou (manga)",
+    "Yugi Muto"
+   ],
+   "foco": [
+    0.5,
+    0.37,
+    0.3
+   ]
+  },
   "Yugo": [
    "Yugo"
   ],
@@ -483,13 +551,27 @@
   "Yusaku": [
    "Yusaku Fujiki"
   ],
-  "Yusei": [
-   "Yusei Fudo"
-  ],
-  "Yusei (Manga)": [
-   "Yusei Fudo (manga)",
-   "Yusei Fudo"
-  ],
+  "Yusei": {
+   "paginas": [
+    "Yusei Fudo"
+   ],
+   "foco": [
+    0.7,
+    0.3,
+    0.25
+   ]
+  },
+  "Yusei (Manga)": {
+   "paginas": [
+    "Yusei Fudo (manga)",
+    "Yusei Fudo"
+   ],
+   "foco": [
+    0.47,
+    0.25,
+    0.45
+   ]
+  },
   "Yuto": [
    "Yuto"
   ],
