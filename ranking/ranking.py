@@ -62,7 +62,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.35"
+VERSION = "3.36"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -529,6 +529,8 @@ def init_db():
         con.execute("create table if not exists tour_scores(tid text, a text, b text, wa integer, wb integer, "
                     "primary key(tid, a, b))")
         con.execute("create table if not exists tour_duels(file text primary key, tid text)")
+        # torneos finalizados antes de su fecha de fin (botón «Finalizar torneo»), con su campeón
+        con.execute("create table if not exists tour_end(tid text primary key, ts integer, champion text)")
         con.execute("create table if not exists nicks(nick text primary key, main text)")
         # con qué nombre se ve cada jugador (uno de sus nicks); clave: su nombre principal en minúsculas
         con.execute("create table if not exists shown(main text primary key, name text)")
@@ -903,6 +905,15 @@ def load_tour_scores():
     return out
 
 
+def load_tour_end():
+    """{id del torneo: (momento en que se finalizó, campeón)} puestos con el botón «Finalizar torneo»."""
+    try:
+        with db_lock, db() as con:
+            return {r[0]: (int(r[1]), r[2] or "") for r in con.execute("select tid, ts, champion from tour_end")}
+    except Exception:
+        return {}
+
+
 def load_tour_duels():
     """{archivo del duelo: id del torneo} elegido a mano por el admin ("" = ese duelo no es de torneo)."""
     try:
@@ -1031,6 +1042,7 @@ def tournaments_info():
     out = []
     amap = alias_map()
     scores = load_tour_scores()
+    ends = load_tour_end()
     for t in (load_json(TOURN, {}).get("torneos") or []) + load_admin_tours():
         try:
             unit_of = {}   # frozenset(miembros en minúsculas) -> nombre del jugador o del equipo
@@ -1061,12 +1073,23 @@ def tournaments_info():
             ko = t.get("inicio_eliminacion")
             name = str(t.get("nombre") or "Torneo")
             label = str(t.get("tipo") or FORMAT_LABELS[fmt])
+            end = parse_day(t.get("fin") or t["inicio"], end=True)
+            end_txt = t.get("fin") or t["inicio"]
+            champion = pname(str(t.get("campeon") or "").strip(), amap)
+            early = ends.get(tid)  # finalizado con el botón «Finalizar torneo»
+            if early:
+                if early[0] < end:
+                    end = early[0]
+                    end_txt = datetime.fromtimestamp(end, TZ).strftime("%Y-%m-%d")
+                if early[1]:
+                    champion = pname(early[1], amap)
             out.append({
                 "name": name,
                 "id": tid,
                 "start": parse_day(t["inicio"]),
-                "end": parse_day(t.get("fin") or t["inicio"], end=True),
-                "start_txt": t["inicio"], "end_txt": t.get("fin") or t["inicio"],
+                "end": end,
+                "early": bool(early),
+                "start_txt": t["inicio"], "end_txt": end_txt,
                 "seeds": seeds,
                 "everyone": units,
                 "unit_of": unit_of,
@@ -1076,7 +1099,7 @@ def tournaments_info():
                 "qualify": max(1, int(t.get("clasifican") or 2)),
                 "ko_start": parse_day(ko) if ko else None,
                 "ko_txt": ko or "",
-                "champion": pname(str(t.get("campeon") or "").strip(), amap),
+                "champion": champion,
                 "bonus": float(t.get("bono_campeon") or 0),
                 "format": fmt,
                 "label": label,
@@ -2877,7 +2900,65 @@ Con «Ver enfrentamientos» ves quién juega contra quién y puedes cambiarlo a 
               '2-0). Si la llave todavía no tiene ganador (por ejemplo, porque sus duelos no se detectaron), puedes poner '
               'el resultado final. Si ya tiene ganador por sus duelos, el marcador no puede cambiarlo: para eso corrige '
               'sus duelos más abajo.</p>' + "".join(rows)) if rows else ""
-    return form + made + scores
+    return form + made + finish_html(tours) + scores
+
+
+def champ_suggestion(t):
+    """Campeón que propone el botón «Finalizar torneo»: el ganador de las llaves o el primero de la tabla."""
+    if t["champion"] or t.get("auto_champion"):
+        return t["champion"] or t["auto_champion"]
+    if t["format"] in ("liga", "grupos") and t.get("rows") and t["rows"][0]["total"]:
+        return t["rows"][0]["name"]
+    return ""
+
+
+def finish_html(tours):
+    """Botón para terminar un torneo antes de su fecha de fin y darle la estrella al campeón."""
+    now = time.time()
+    items = []
+    for t in tours:
+        if now < t["start"]:
+            continue
+        tid = html.escape(t["id"])
+        lid = "l_fin_" + slug(t["id"])
+        if now < t["end"]:
+            opts = "".join(f'<option value="{html.escape(u)}">' for u in t["everyone"])
+            items.append(
+                f'<form class="score" method="post" action="/admin" onsubmit="return confirm(\'¿Finalizar «'
+                f'{html.escape(t["name"].replace(chr(39), ""))}» ahora? El campeón recibe su estrella en el Salón de la Fama.\')">'
+                f'<input type="hidden" name="f" value="{tid}"><b>{html.escape(t["name"])}</b>'
+                f'<span class="muted">Campeón</span><input name="campeon" list="{lid}" maxlength="60" required '
+                f'value="{html.escape(champ_suggestion(t))}"><datalist id="{lid}">{opts}</datalist>'
+                f'<button name="a" value="tour_fin">🏁 Finalizar torneo</button></form>')
+        elif t.get("early"):
+            items.append(
+                f'<form class="score" method="post" action="/admin"><input type="hidden" name="f" value="{tid}">'
+                f'<b>{html.escape(t["name"])}</b><span class="muted">finalizado el {html.escape(t["end_txt"])} · '
+                f'campeón: {html.escape(tour_champion(t) or "—")}</span>'
+                f'<button class="r" name="a" value="tour_reabrir">Deshacer (volver a abrirlo)</button></form>')
+    if not items:
+        return ""
+    return ('<h2 id="finalizar">🏁 Finalizar torneo</h2><p class="sub">Si un torneo acabó antes de su fecha de fin, '
+            'finalízalo aquí: queda como «Terminado», los duelos de después ya no cuentan para él y el campeón recibe '
+            'su estrella en el Salón de la Fama. El campeón ya viene puesto (el ganador de las llaves o el primero de la '
+            'tabla): cámbialo si no es el correcto.</p>' + "".join(items))
+
+
+def admin_tour_finish(tid, form):
+    t = next((x for x in tournaments_info() if x["id"] == tid), None)
+    if not t:
+        return "⚠ No encontré ese torneo."
+    champ = pname((form.get("campeon") or [""])[0].strip()[:60], alias_map())
+    unit = next((u for u in t["everyone"] if u.lower() == champ.lower()), None)
+    if not unit and "&" in champ:  # pareja escrita en otro orden
+        want = {m.lower() for m in split_team(champ)}
+        unit = next((u for u in t["everyone"] if {m.lower() for m in split_team(u)} == want), None)
+    if not unit:
+        return f"⚠ «{champ}» no es participante de «{t['name']}»."
+    with db_lock, db() as con:
+        con.execute("insert or replace into tour_end(tid, ts, champion) values(?,?,?)",
+                    (tid, int(time.time()), unit))
+    return f"✅ «{t['name']}» finalizado. Campeón: {unit} (ya tiene su estrella en el Salón de la Fama)."
 
 
 def tour_people(d):
@@ -3554,6 +3635,7 @@ class Handler(BaseHTTPRequestHandler):
                 con.execute("delete from tour_scores where tid=?", (f,))
             with db_lock, db() as con:
                 con.execute("delete from tour_duels where tid=?", (f,))
+                con.execute("delete from tour_end where tid=?", (f,))
             msg, anchor = "✅ Torneo borrado.", "#torneos"
         elif a in ("marcador", "quitar_marcador") and f.count("|") == 2:
             msg, anchor = admin_set_score(f, form, a == "quitar_marcador"), "#torneos"
@@ -3561,6 +3643,12 @@ class Handler(BaseHTTPRequestHandler):
             msg, anchor = admin_tour_chars(f, form), "#torneos"
         elif a == "tour_add" and f:
             msg, anchor = admin_tour_add(f, form), "#torneos"
+        elif a == "tour_fin" and f:
+            msg, anchor = admin_tour_finish(f, form), "#finalizar"
+        elif a == "tour_reabrir" and f:
+            with db_lock, db() as con:
+                con.execute("delete from tour_end where tid=?", (f,))
+            msg, anchor = "✅ El torneo vuelve a estar abierto hasta su fecha de fin.", "#finalizar"
         elif a == "nick_add":
             msg, anchor = admin_add_nick((form.get("main") or [""])[0], (form.get("nick") or [""])[0]), "#nicks"
         elif a == "nick_show":
