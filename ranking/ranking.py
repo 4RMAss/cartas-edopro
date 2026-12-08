@@ -62,7 +62,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.39"
+VERSION = "3.40"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -1583,11 +1583,11 @@ padding:5px 8px;font-size:.85rem}.badge small{display:block;color:#8d96ad;font-s
 .tierrow{display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-top:1px solid #232a42}.tierrow:first-child{border-top:none}
 details.deck{border-top:1px solid #262d47;padding:2px 0}details.deck summary{cursor:pointer;padding:6px 0;display:flex;align-items:center;gap:6px;flex-wrap:wrap}details.err{border-top:1px solid #262d47;padding:2px 0}details.err summary{cursor:pointer;padding:7px 0;font-weight:600}details.err .msg{font-family:monospace;font-size:.82rem;background:#0f1430;border:1px solid #262d47;border-radius:6px;padding:6px 8px}details.err ol{margin:4px 0 8px;padding-left:22px}details.err li{margin:3px 0}details.pj{border-top:1px solid #262d47;padding:2px 0}details.pj summary{cursor:pointer;padding:6px 0;display:flex;align-items:center;gap:6px;flex-wrap:wrap}.opts{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px}button.opt{font:inherit;font-size:.88rem;font-weight:600;padding:6px 12px;border-radius:8px;border:1px solid #3a4468;background:#1a2040;color:#e8ecff;cursor:pointer}button.opt.on{background:#ffd56b;color:#1b1600;border-color:#ffd56b}.ver{padding-bottom:6px}.deckcols{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px}.deckcols h4{margin:4px 0;color:#ffd56b}.deckcols ul{margin:0;padding-left:4px;list-style:none;font-size:.86rem}.deckcols .qty{color:#9fb3ff;display:inline-block;min-width:24px}input.buscar{width:100%;box-sizing:border-box;padding:8px;margin:4px 0 8px;border-radius:8px;border:1px solid #3a4468;background:#10142a;color:#e8ecff}.tierrow .chips{display:flex;flex-wrap:wrap;gap:5px}.chip{background:#22294a;border-radius:8px;padding:2px 7px;font-size:.82rem}
 .chip .upc{color:#7ee2a1}.chip .dnc{color:#ff8a8a}
-.av{display:inline-block;width:28px;height:28px;border-radius:50%;background:#2a2550 50% 14%/165% no-repeat;
+.av{display:inline-block;width:28px;height:28px;border-radius:50%;background:#2a2550 50% 50%/cover no-repeat;
 vertical-align:middle;margin-right:5px;border:2px solid #7ee2a1;box-sizing:border-box}
 .av.ini{display:inline-flex;align-items:center;justify-content:center;font-size:.6rem;font-weight:800;color:#d9ccff;
 font-style:normal}
-.avbig{display:inline-block;width:92px;height:92px;border-radius:14px;background:#1e2540 50% 0/cover no-repeat;
+.avbig{display:inline-block;width:92px;height:92px;border-radius:14px;background:#1e2540 50% 50%/cover no-repeat;
 border:2px solid #ffd56b;box-sizing:border-box;vertical-align:middle}
 .avbig.ini{display:inline-flex;align-items:center;justify-content:center;font-size:1.5rem;font-weight:800;color:#d9ccff}
 .champ{display:flex;gap:12px;align-items:center;background:#3a3216;border-radius:12px;padding:10px 12px;margin:10px 0}

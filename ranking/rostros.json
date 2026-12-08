@@ -8,9 +8,9 @@
     "A.I."
    ],
    "foco": [
-    0.73,
-    0.4,
-    0.3
+    0.79,
+    0.42,
+    0.33
    ]
   },
   "Adrian": [
@@ -439,12 +439,17 @@
    "Theodore Hamilton",
    "Soulburner"
   ],
-  "Supreme King (Hao)": [
-   "Supreme King (Duel Links)",
-   "Supreme King Jaden",
-   "Supreme King (Tag Force)",
-   "Supreme King"
-  ],
+  "Supreme King (Hao)": {
+   "paginas": [
+    "Supreme King (Duel Links)",
+    "Supreme King"
+   ],
+   "foco": [
+    0.5,
+    0.3,
+    0.38
+   ]
+  },
   "Syrus": [
    "Syrus Truesdale"
   ],
