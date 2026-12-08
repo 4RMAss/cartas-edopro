@@ -1,5 +1,5 @@
 diff --git a/card.cpp b/card.cpp
-index 12928b9..ff426d8 100644
+index 12928b9..c44d468 100644
 --- a/card.cpp
 +++ b/card.cpp
 @@ -543,7 +543,7 @@ int32_t card::get_attack() {
@@ -20,7 +20,20 @@ index 12928b9..ff426d8 100644
  		return data.defense;
  	if (has_valid_property_val(temp.defense))
  		return temp.defense;
-@@ -3792,6 +3792,15 @@ int32_t card::is_capable_cost_to_extra(uint8_t playerid, effect* reason_effect)
+@@ -3377,6 +3377,12 @@ int32_t card::is_can_be_special_summoned(effect* reason_effect, uint32_t sumtype
+ }
+ // if this does not have a set set procedure, it will check ordinary set (see is_can_be_summoned())
+ int32_t card::is_setable_mzone(uint8_t playerid, uint8_t ignore_count, effect* peffect, uint8_t min_tribute, uint32_t zone) {
++	// Anime Server by 4RMAss: monsters Set face-down can't go to the Spell & Trap Zone
++	struct szone_off_guard {
++		field* f; bool old;
++		szone_off_guard(field* f_) : f(f_), old(f_->szone_summon_off_4rmass) { f->szone_summon_off_4rmass = true; }
++		~szone_off_guard() { f->szone_summon_off_4rmass = old; }
++	} szone_guard(pduel->game_field);
+ 	if(!is_summonable_card())
+ 		return FALSE;
+ 	{
+@@ -3792,6 +3798,15 @@ int32_t card::is_capable_cost_to_extra(uint8_t playerid, effect* reason_effect)
  		return FALSE;
  	return TRUE;
  }
@@ -28,7 +41,7 @@ index 12928b9..ff426d8 100644
 +bool card::is_szone_attacker() {
 +	if(current.location != LOCATION_SZONE || !(data.type & TYPE_MONSTER) || !is_position(POS_FACEUP))
 +		return false;
-+	return single_effect.find(EFFECT_SZONE_ATTACK_4RMASS) != single_effect.end();
++	return szone_summoned_4rmass || single_effect.find(EFFECT_SZONE_ATTACK_4RMASS) != single_effect.end();
 +}
 +bool card::is_in_battle_zone() {
 +	return current.location == LOCATION_MZONE || is_szone_attacker();
@@ -37,10 +50,19 @@ index 12928b9..ff426d8 100644
  	if(!is_position(POS_FACEUP_ATTACK) && !(is_position(POS_FACEUP_DEFENSE) && is_affected_by_effect(EFFECT_DEFENSE_ATTACK)))
  		return FALSE;
 diff --git a/card.h b/card.h
-index 08a358c..592f7aa 100644
+index 08a358c..0f6bb7f 100644
 --- a/card.h
 +++ b/card.h
-@@ -350,6 +350,9 @@ public:
+@@ -134,6 +134,8 @@ public:
+ 	uint32_t position_param{};
+ 	uint32_t spsummon_param{};
+ 	uint32_t to_field_param{};
++	// Anime Server by 4RMAss: Summoned directly to the Spell & Trap Zone (The Seal of Orichalcos)
++	bool szone_summoned_4rmass{};
+ 	uint8_t attack_announce_count{};
+ 	uint8_t direct_attackable{};
+ 	uint8_t announce_count{};
+@@ -350,6 +352,9 @@ public:
  	int32_t is_capable_cost_to_deck(uint8_t playerid, effect* reason_effect);
  	int32_t is_capable_cost_to_extra(uint8_t playerid, effect* reason_effect);
  	int32_t is_capable_attack();
@@ -97,23 +119,82 @@ index 7b316c3..def540f 100644
  			}
  		}
 diff --git a/effect_constants.h b/effect_constants.h
-index 87f3bcb..b7a73b1 100644
+index 87f3bcb..bf4b0fa 100644
 --- a/effect_constants.h
 +++ b/effect_constants.h
-@@ -331,6 +331,8 @@ inline effect_flag operator|(effect_flag flag1, effect_flag flag2)
+@@ -331,6 +331,10 @@ inline effect_flag operator|(effect_flag flag1, effect_flag flag2)
  #define EFFECT_SPSUMMON_COUNT_LIMIT         330
  #define EFFECT_LEFT_SPSUMMON_COUNT          331
  #define EFFECT_CANNOT_SELECT_BATTLE_TARGET  332
 +// Anime Server by 4RMAss: a monster with this effect (registered by "The Seal of Orichalcos (Anime)") can attack from the Spell & Trap Zone
 +#define EFFECT_SZONE_ATTACK_4RMASS          276447239
++// Anime Server by 4RMAss: a player with this effect can Summon monsters directly to their Spell & Trap Zones
++#define EFFECT_SZONE_SUMMON_4RMASS          276447998
  #define EFFECT_CANNOT_SELECT_EFFECT_TARGET  333
  #define EFFECT_ADD_SETCODE                  334
  #define EFFECT_NO_EFFECT_DAMAGE             335
 diff --git a/field.cpp b/field.cpp
-index 22e3178..c970165 100644
+index 22e3178..39d0080 100644
 --- a/field.cpp
 +++ b/field.cpp
-@@ -1602,7 +1602,18 @@ int32_t field::filter_matching_card(int32_t findex, uint8_t self, uint32_t locat
+@@ -267,6 +267,7 @@ void field::remove_card(card* pcard) {
+ bool field::move_card(uint8_t playerid, card* pcard, uint8_t location, uint8_t sequence, bool pzone) {
+ 	if (!is_location_useable(playerid, location, sequence))
+ 		return false;
++	pcard->szone_summoned_4rmass = false;
+ 	uint8_t preplayer = pcard->current.controler;
+ 	if(pcard->is_extra_deck_monster() && (location & (LOCATION_HAND | LOCATION_DECK))) {
+ 		location = LOCATION_EXTRA;
+@@ -701,6 +702,19 @@ int32_t field::get_spsummonable_count_fromex(card* pcard, uint8_t playerid, uint
+ 		pcard->current.location = 0;
+ 	return spsummonable_count;
+ }
++// Anime Server by 4RMAss: with "The Seal of Orichalcos" a player can Summon monsters to their free Spell & Trap Zones,
++// so those zones also count as space for monsters (only for the player's own field, not for control changes)
++int32_t field::szone_summon_extra(uint8_t playerid, uint32_t uplayer, LOCATION_REASON reason) {
++	if(szone_summon_off_4rmass || playerid > 1 || uplayer != playerid || reason != LOCATION_REASON::TOFIELD)
++		return 0;
++	if(!is_player_affected_by_effect(playerid, EFFECT_SZONE_SUMMON_4RMASS))
++		return 0;
++	int32_t ct = 0;
++	for(uint8_t s = 0; s < 5; ++s)
++		if(is_location_useable(playerid, LOCATION_SZONE, s))
++			++ct;
++	return ct;
++}
+ int32_t field::get_useable_count_other(card* pcard, uint8_t playerid, uint8_t location, uint8_t uplayer, LOCATION_REASON reason, uint32_t zone, uint32_t* list) {
+ 	int32_t count = get_tofield_count(pcard, playerid, location, uplayer, reason, zone, list);
+ 	int32_t limit;
+@@ -726,6 +740,9 @@ int32_t field::get_tofield_count(card* pcard, uint8_t playerid, uint8_t location
+ 		flag |= (1u << 5) | (1u << 6);
+ 	if(list)
+ 		*list = flag;
++	// Anime Server by 4RMAss: free Spell & Trap Zones (The Seal of Orichalcos), only when no zone is required
++	if(location == LOCATION_MZONE && (zone & 0x1f) == 0x1f)
++		count += szone_summon_extra(playerid, uplayer, reason);
+ 	return count;
+ }
+ int32_t field::get_useable_count_fromex_rule4(card* pcard, uint8_t playerid, uint8_t uplayer, uint32_t zone, uint32_t* list) {
+@@ -759,6 +776,9 @@ int32_t field::get_spsummonable_count_fromex_rule4(card* pcard, uint8_t playerid
+ 	int32_t count = 5 - field_used_count[flag & 0x1f];
+ 	if(~flag & ((1u << 5) | (1u << 6)))
+ 		++count;
++	// Anime Server by 4RMAss: free Spell & Trap Zones (The Seal of Orichalcos), only when no zone is required
++	if((zone & 0x1f) == 0x1f)
++		count += szone_summon_extra(playerid, uplayer, LOCATION_REASON::TOFIELD);
+ 	return count;
+ }
+ int32_t field::get_mzone_limit(uint8_t playerid, uint8_t uplayer, LOCATION_REASON reason) {
+@@ -785,6 +805,8 @@ int32_t field::get_mzone_limit(uint8_t playerid, uint8_t uplayer, LOCATION_REASO
+ 			max = v;
+ 	}
+ 	int32_t limit = max - used_count;
++	// Anime Server by 4RMAss: free Spell & Trap Zones also hold monsters (The Seal of Orichalcos)
++	limit += szone_summon_extra(playerid, uplayer, reason);
+ 	return limit;
+ }
+ int32_t field::get_szone_limit(uint8_t playerid, uint8_t uplayer, LOCATION_REASON reason) {
+@@ -1602,7 +1624,18 @@ int32_t field::filter_matching_card(int32_t findex, uint8_t self, uint32_t locat
  	auto check_list = [](const auto& list, auto func)->bool {
  		return std::find_if(list.begin(), list.end(), func) != list.end();
  	};
@@ -132,7 +213,7 @@ index 22e3178..c970165 100644
  		if(location & LOCATION_MZONE) {
  			if(check_list(player[self].list_mzone, mzonechk))
  				return TRUE;
-@@ -1798,6 +1809,16 @@ int32_t field::get_release_list(uint8_t playerid, card_set* release_list, card_s
+@@ -1798,6 +1831,16 @@ int32_t field::get_release_list(uint8_t playerid, card_set* release_list, card_s
  			++rcount;
  		}
  	}
@@ -149,7 +230,7 @@ index 22e3178..c970165 100644
  	if(use_hand) {
  		for(auto& pcard : player[playerid].list_hand) {
  			if(pcard && pcard != exc && !(exg && exg->has_card(pcard)) && pcard->is_releasable_by_nonsummon(playerid, reason)
-@@ -1909,6 +1930,23 @@ int32_t field::get_summon_release_list(card* target, card_set* release_list, car
+@@ -1909,6 +1952,23 @@ int32_t field::get_summon_release_list(card* target, card_set* release_list, car
  			rcount += pcard->release_param;
  		}
  	}
@@ -173,7 +254,7 @@ index 22e3178..c970165 100644
  	uint32_t ex_oneof_max = 0;
  	for(auto& pcard : player[1 - p].list_mzone) {
  		if(!pcard || !((releasable >> (pcard->current.sequence + 16)) & 1) || !pcard->is_releasable_by_summon(p, target))
-@@ -1990,6 +2028,11 @@ void field::get_ritual_material(uint8_t playerid, effect* peffect, card_set* mat
+@@ -1990,6 +2050,11 @@ void field::get_ritual_material(uint8_t playerid, effect* peffect, card_set* mat
  		if(pcard && mzonecheck(pcard) && pcard->is_releasable_by_nonsummon(playerid, REASON_EFFECT))
  			material->insert(pcard);
  	}
@@ -185,7 +266,7 @@ index 22e3178..c970165 100644
  	for(auto& pcard : player[1 - playerid].list_mzone) {
  		if(pcard && pcard->is_position(POS_FACEUP) && mzonecheck(pcard) && pcard->is_releasable_by_nonsummon(playerid, REASON_EFFECT) && pcard->is_affected_by_effect(EFFECT_EXTRA_RELEASE))
  			material->insert(pcard);
-@@ -2436,7 +2479,15 @@ int32_t field::get_attack_target(card* pcard, card_vector* v, bool chain_attack,
+@@ -2436,7 +2501,15 @@ int32_t field::get_attack_target(card* pcard, card_vector* v, bool chain_attack,
  	pcard->direct_attackable = 0;
  	uint8_t p = pcard->current.controler;
  	card_vector auto_attack, only_attack, must_attack, attack_tg;
@@ -202,7 +283,7 @@ index 22e3178..c970165 100644
  		if(atarget) {
  			if(atarget->is_affected_by_effect(EFFECT_ONLY_BE_ATTACKED))
  				auto_attack.push_back(atarget);
-@@ -2468,7 +2519,7 @@ int32_t field::get_attack_target(card* pcard, card_vector* v, bool chain_attack,
+@@ -2468,7 +2541,7 @@ int32_t field::get_attack_target(card* pcard, card_vector* v, bool chain_attack,
  		pv = &must_attack;
  	} else {
  		atype = 4;
@@ -211,6 +292,20 @@ index 22e3178..c970165 100644
  			if(atarget != core.attacker)
  				attack_tg.push_back(atarget);
  		if(is_player_affected_by_effect(p, EFFECT_SELF_ATTACK) && (!pcard->is_affected_by_effect(EFFECT_ATTACK_ALL) || !attack_tg.size())) {
+diff --git a/field.h b/field.h
+index 31aff2e..f5e7177 100644
+--- a/field.h
++++ b/field.h
+@@ -435,6 +435,9 @@ public:
+ 	int32_t get_spsummonable_count(card* pcard, uint8_t playerid, uint32_t zone = 0xff, uint32_t* list = nullptr);
+ 	int32_t get_spsummonable_count_fromex(card* pcard, uint8_t playerid, uint8_t uplayer, uint32_t zone = 0xff, uint32_t* list = nullptr);
+ 	int32_t get_useable_count_other(card* pcard, uint8_t playerid, uint8_t location, uint8_t uplayer, LOCATION_REASON reason, uint32_t zone = 0xff, uint32_t* list = nullptr);
++	bool szone_summon_off_4rmass{};
++	void reset_szone_attackers_4rmass();
++	int32_t szone_summon_extra(uint8_t playerid, uint32_t uplayer, LOCATION_REASON reason);
+ 	int32_t get_tofield_count(card* pcard, uint8_t playerid, uint8_t location, uint32_t uplayer, LOCATION_REASON reason, uint32_t zone = 0xff, uint32_t* list = nullptr);
+ 	int32_t get_useable_count_fromex_rule4(card* pcard, uint8_t playerid, uint8_t uplayer, uint32_t zone = 0xff, uint32_t* list = nullptr);
+ 	int32_t get_spsummonable_count_fromex_rule4(card* pcard, uint8_t playerid, uint8_t uplayer, uint32_t zone = 0xff, uint32_t* list = nullptr);
 diff --git a/libduel.cpp b/libduel.cpp
 index ca5e747..db283cb 100644
 --- a/libduel.cpp
@@ -229,7 +324,7 @@ index ca5e747..db283cb 100644
  		message->write(attacker->get_info_location());
  		if(target) {
 diff --git a/operations.cpp b/operations.cpp
-index 45dc683..c1c8f06 100644
+index 45dc683..aef531c 100644
 --- a/operations.cpp
 +++ b/operations.cpp
 @@ -1684,7 +1684,7 @@ bool field::process(Processors::Equip& arg) {
@@ -241,7 +336,110 @@ index 45dc683..c1c8f06 100644
  			if(is_flag(DUEL_EQUIP_NOT_SENT_IF_MISSING_TARGET) && equip_card->current.location == LOCATION_MZONE)
  				return TRUE;
  			to_grave = true;
-@@ -5084,7 +5084,9 @@ bool field::process(Processors::MoveToField& arg) {
+@@ -2286,7 +2286,7 @@ bool field::process(Processors::SummonRule& arg) {
+ 		}
+ 		for(const auto& peffect : arg.summon_cost_effects)
+ 			remove_oath_effect(peffect);
+-		if(target->current.location == LOCATION_MZONE)
++		if(target->current.location == LOCATION_MZONE || target->szone_summoned_4rmass)
+ 			send_to(target, nullptr, REASON_RULE, sumplayer, sumplayer, LOCATION_GRAVE, 0, 0);
+ 		adjust_instant();
+ 		emplace_process<Processors::PointEvent>(false, false, false);
+@@ -2576,8 +2576,10 @@ bool field::process(Processors::MonsterSet& arg) {
+ 				return_cards.clear();
+ 				arg.step = 3;
+ 			} else {
++				szone_summon_off_4rmass = true;
+ 				int32_t ct = get_tofield_count(target, setplayer, LOCATION_MZONE, setplayer, LOCATION_REASON::TOFIELD, zone);
+ 				int32_t fcount = get_mzone_limit(setplayer, setplayer, LOCATION_REASON::TOFIELD);
++				szone_summon_off_4rmass = false;
+ 				if(min == 0 && ct > 0 && fcount > 0) {
+ 					emplace_process<Processors::SelectYesNo>(setplayer, 90);
+ 					arg.max_allowed_tributes = max;
+@@ -3202,7 +3204,7 @@ bool field::process(Processors::SpSummonRule& arg) {
+ 				dec_effect_code(proc->count_code, proc->count_flag, proc->count_hopt_index, sumplayer);
+ 			}
+ 		}
+-		if(target->current.location == LOCATION_MZONE)
++		if(target->current.location == LOCATION_MZONE || target->szone_summoned_4rmass)
+ 			send_to(target, nullptr, REASON_RULE, sumplayer, sumplayer, LOCATION_GRAVE, 0, 0);
+ 		adjust_instant();
+ 		emplace_process<Processors::PointEvent>(false, false, false);
+@@ -3412,7 +3414,7 @@ bool field::process(Processors::SpSummonRule& arg) {
+ 			card* pcard = *cit++;
+ 			if(!pcard->is_status(STATUS_SUMMONING)) {
+ 				pgroup->container.erase(pcard);
+-				if(pcard->current.location == LOCATION_MZONE)
++				if(pcard->current.location == LOCATION_MZONE || pcard->szone_summoned_4rmass)
+ 					cset.insert(pcard);
+ 			}
+ 		}
+@@ -4942,6 +4944,22 @@ bool field::process(Processors::MoveToField& arg) {
+ 			} else if(target->current.location == LOCATION_MZONE)
+ 				real_reason = LOCATION_REASON::CONTROL;
+ 			int32_t ct = get_useable_count(target, playerid, location, move_player, real_reason, zone, &flag);
++			// Anime Server by 4RMAss: with "The Seal of Orichalcos" a face-up monster can be put directly
++			// in a free Spell & Trap Zone of its controller
++			uint32_t szone_flag = 0;
++			if(location == LOCATION_MZONE && (zone & 0x1f) == 0x1f) {
++				int32_t extra = szone_summon_extra(playerid, move_player, real_reason);
++				if(extra > 0) {
++					if(ret == 0 && !pzone && (positions & POS_FACEUP) && (target->data.type & TYPE_MONSTER)
++						&& (reason == LOCATION_REASON::SUMMON || reason == LOCATION_REASON::SPSUMMON)) {
++						for(uint8_t s = 0; s < 5; ++s)
++							if(is_location_useable(playerid, LOCATION_SZONE, s))
++								szone_flag |= 0x1u << s;
++					} else
++						ct -= extra;
++				}
++			}
++			arg.szone_4rmass = szone_flag != 0;
+ 			if(location == LOCATION_MZONE && (zone & 0x60) && (zone != 0xff) && !rule) {
+ 				if((zone & 0x20) && is_location_useable(playerid, location, 5)) {
+ 					flag = flag & ~(1u << 5);
+@@ -5005,6 +5023,8 @@ bool field::process(Processors::MoveToField& arg) {
+ 					flag = ((flag & 0xff) << 16) | 0xff00ffff;
+ 			}
+ 			flag |= 0xe080e080;
++			if(szone_flag)
++				flag &= ~(szone_flag << (move_player == playerid ? 8 : 24));
+ 			auto message = pduel->new_message(MSG_HINT);
+ 			message->write<uint8_t>(HINT_SELECTMSG);
+ 			message->write<uint8_t>(move_player);
+@@ -5017,6 +5037,17 @@ bool field::process(Processors::MoveToField& arg) {
+ 		uint32_t seq = returns.at<int8_t>(2);
+ 		if(location == LOCATION_SZONE && zone == 0x1 << 5 && (target->data.type & TYPE_FIELD) && (target->data.type & (TYPE_SPELL | TYPE_TRAP)))
+ 			seq = 5;
++		// Anime Server by 4RMAss: the player chose a Spell & Trap Zone for the monster (The Seal of Orichalcos)
++		bool to_szone_4rmass = false;
++		if(arg.szone_4rmass) {
++			arg.szone_4rmass = false;
++			if(location == LOCATION_MZONE && returns.at<int8_t>(1) == LOCATION_SZONE && seq < 5) {
++				to_szone_4rmass = true;
++				arg.szone_4rmass = true;
++				location = LOCATION_SZONE;
++				target->to_field_param = (target->to_field_param & ~0xff00u) | (LOCATION_SZONE << 8);
++			}
++		}
+ 		if(ret != 1) {
+ 			if(location != target->current.location) {
+ 				uint32_t resetflag = 0;
+@@ -5045,7 +5076,7 @@ bool field::process(Processors::MoveToField& arg) {
+ 			target->set_status(STATUS_FORM_CHANGED, FALSE);
+ 		}
+ 		target->temp.sequence = seq;
+-		if(location != LOCATION_MZONE) {
++		if(location != LOCATION_MZONE && !to_szone_4rmass) {
+ 			returns.set<int32_t>(0, positions);
+ 			return FALSE;
+ 		}
+@@ -5081,10 +5112,15 @@ bool field::process(Processors::MoveToField& arg) {
+ 		// call move_card()
+ 		move_card(playerid, target, location, target->temp.sequence, pzone);
+ 		target->current.position = returns.at<int32_t>(0);
++		// Anime Server by 4RMAss: Summoned directly to the Spell & Trap Zone (The Seal of Orichalcos)
++		if(arg.szone_4rmass && target->current.location == LOCATION_SZONE)
++			target->szone_summoned_4rmass = true;
  		target->set_status(STATUS_LEAVE_CONFIRMED, FALSE);
  		message->write(target->get_info_location());
  		message->write<uint32_t>(target->current.reason);
@@ -253,7 +451,7 @@ index 45dc683..c1c8f06 100644
  				destroy(target->equiping_cards, nullptr, REASON_LOST_TARGET + REASON_RULE, PLAYER_NONE);
  				for(auto csit = target->equiping_cards.begin(); csit != target->equiping_cards.end();) {
 diff --git a/processor.cpp b/processor.cpp
-index 30ab409..1fb5dc7 100644
+index 30ab409..7a6cf0e 100644
 --- a/processor.cpp
 +++ b/processor.cpp
 @@ -1573,6 +1573,12 @@ bool field::process(Processors::IdleCommand& arg) {
@@ -335,7 +533,43 @@ index 30ab409..1fb5dc7 100644
  					des->container.erase(rm);
  			}
  			emplace_process<Processors::Destroy>(Step{ 3 }, des, nullptr, REASON_BATTLE, PLAYER_NONE);
-@@ -2872,7 +2903,7 @@ bool field::process(Processors::DamageStep& arg) {
+@@ -2816,6 +2847,17 @@ bool field::process(Processors::ForcedBattle& arg) {
+ 				pcard->attacked_cards.clear();
+ 				pcard->battled_cards.clear();
+ 			}
++			// Anime Server by 4RMAss: also the monsters in the Spell & Trap Zone (The Seal of Orichalcos)
++			for(auto& pcard : player[p].list_szone) {
++				if(!pcard || !pcard->is_szone_attacker())
++					continue;
++				pcard->attack_announce_count = 0;
++				pcard->announce_count = 0;
++				pcard->attacked_count = 0;
++				pcard->announced_cards.clear();
++				pcard->attacked_cards.clear();
++				pcard->battled_cards.clear();
++			}
+ 		}
+ 		core.attack_cancelable = true;
+ 		core.attack_cost_paid = FALSE;
+@@ -2852,6 +2894,17 @@ bool field::process(Processors::ForcedBattle& arg) {
+ 				pcard->attacked_cards.clear();
+ 				pcard->battled_cards.clear();
+ 			}
++			// Anime Server by 4RMAss: also the monsters in the Spell & Trap Zone (The Seal of Orichalcos)
++			for(auto& pcard : player[p].list_szone) {
++				if(!pcard || !pcard->is_szone_attacker())
++					continue;
++				pcard->attack_announce_count = 0;
++				pcard->announce_count = 0;
++				pcard->attacked_count = 0;
++				pcard->announced_cards.clear();
++				pcard->attacked_cards.clear();
++				pcard->battled_cards.clear();
++			}
+ 		}
+ 		core.attacker = nullptr;
+ 		core.attack_target = nullptr;
+@@ -2872,7 +2925,7 @@ bool field::process(Processors::DamageStep& arg) {
  		std::swap(core.attacker, arg.attacker);
  		std::swap(core.attack_target, arg.attack_target);
  		arg.backup_phase = infos.phase;
@@ -344,7 +578,45 @@ index 30ab409..1fb5dc7 100644
  			arg.step = 2;
  			return FALSE;
  		}
-@@ -4993,13 +5024,19 @@ bool field::process(Processors::Adjust& arg) {
+@@ -3288,6 +3341,21 @@ bool field::process(Processors::Turn& arg) {
+ 					continue;
+ 				pcard->set_status(STATUS_SET_TURN, FALSE);
+ 				pcard->indestructable_effects.clear();
++				// Anime Server by 4RMAss: monsters in the Spell & Trap Zone (The Seal of Orichalcos) start a new turn
++				// like the ones in the Monster Zone
++				if(pcard->data.type & TYPE_MONSTER) {
++					pcard->set_status(STATUS_SUMMON_TURN, FALSE);
++					pcard->set_status(STATUS_FLIP_SUMMON_TURN, FALSE);
++					pcard->set_status(STATUS_SPSUMMON_TURN, FALSE);
++					pcard->set_status(STATUS_FORM_CHANGED, FALSE);
++					pcard->attack_announce_count = 0;
++					pcard->announce_count = 0;
++					pcard->attacked_count = 0;
++					pcard->announced_cards.clear();
++					pcard->attacked_cards.clear();
++					pcard->battled_cards.clear();
++					pcard->attack_all_target = TRUE;
++				}
+ 			}
+ 			core.summon_state_count[p] = 0;
+ 			core.normalsummon_state_count[p] = 0;
+@@ -3524,6 +3592,7 @@ bool field::process(Processors::Turn& arg) {
+ 					pcard->battled_cards.clear();
+ 				}
+ 			}
++			reset_szone_attackers_4rmass();
+ 			return FALSE;
+ 		}
+ 		arg.has_performed_second_battle_phase = false;
+@@ -3587,6 +3656,7 @@ bool field::process(Processors::Turn& arg) {
+ 					pcard->battled_cards.clear();
+ 				}
+ 			}
++			reset_szone_attackers_4rmass();
+ 			returns.set<int32_t>(0, 6);
+ 			arg.step = 9;
+ 			return FALSE;
+@@ -4993,13 +5063,19 @@ bool field::process(Processors::Adjust& arg) {
  				if(pcard)
  					fidset.insert(pcard->fieldid_r);
  			}
@@ -367,7 +639,7 @@ index 30ab409..1fb5dc7 100644
  					|| core.attack_target->current.controler != core.attack_target->attack_controler
  					|| core.attack_target->fieldid_r != core.pre_field[1])))
  				core.attacker->set_status(STATUS_ATTACK_CANCELED, TRUE);
-@@ -5165,7 +5202,7 @@ bool field::process(Processors::AttackDisable& arg) {
+@@ -5165,7 +5241,7 @@ bool field::process(Processors::AttackDisable& arg) {
  		if(!attacker
  		   || core.effect_damage_step != 0
  		   || (attacker->fieldid_r != core.pre_field[0])
@@ -376,3 +648,41 @@ index 30ab409..1fb5dc7 100644
  		   || !attacker->is_capable_attack()
  		   || !attacker->is_affect_by_effect(core.reason_effect)
  		   || attacker->is_affected_by_effect(EFFECT_UNSTOPPABLE_ATTACK)) {
+@@ -5243,3 +5319,19 @@ bool field::process(Processors::RefreshRelay& arg) {
+ 		return TRUE;
+ 	}
+ }
++// Anime Server by 4RMAss: monsters in the Spell & Trap Zone (The Seal of Orichalcos) can attack again
++// in a new Battle Phase, like the ones in the Monster Zone
++void field::reset_szone_attackers_4rmass() {
++	for(uint8_t p = 0; p < 2; ++p) {
++		for(auto& pcard : player[p].list_szone) {
++			if(!pcard || !pcard->is_szone_attacker())
++				continue;
++			pcard->attack_announce_count = 0;
++			pcard->announce_count = 0;
++			pcard->attacked_count = 0;
++			pcard->announced_cards.clear();
++			pcard->attacked_cards.clear();
++			pcard->battled_cards.clear();
++		}
++	}
++}
+diff --git a/processor_unit.h b/processor_unit.h
+index 66efb0d..cf501aa 100644
+--- a/processor_unit.h
++++ b/processor_unit.h
+@@ -371,11 +371,12 @@ struct MoveToField : public Process<false> {
+ 	bool rule;
+ 	LOCATION_REASON location_reason;
+ 	bool confirm;
++	bool szone_4rmass;
+ 	card* target;
+ 	MoveToField(uint16_t step_, card* target_, bool enable_, uint8_t ret_, bool pzone_,
+ 						 uint8_t zone_, bool rule_, LOCATION_REASON location_reason_, bool confirm_) :
+ 		Process(step_), enable(enable_), ret(ret_) , pzone(pzone_) , zone(zone_) , rule(rule_) ,
+-		location_reason(location_reason_) , confirm(confirm_), target(target_) {}
++		location_reason(location_reason_) , confirm(confirm_), szone_4rmass(false), target(target_) {}
+ };
+ struct ChangePos : public Process<false> {
+ 	uint8_t reason_player;

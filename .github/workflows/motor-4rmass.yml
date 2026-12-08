@@ -10,6 +10,8 @@
 #    Zona de Magia/Trampa pueden atacar, ser tributados, ser equipados y cambiar de posición desde ahí
 #    (efecto 276447239); solo se les puede atacar si su dueño no tiene monstruos en la Zona de Monstruos;
 #    las cartas que impiden atacar o tributar a los de la Zona de Monstruos también los alcanzan.
+#    Con el Sello activo (efecto 276447998), al invocar boca arriba el jugador elige la casilla entre su
+#    Zona de Monstruos y su Zona de Magia/Trampa, aunque la Zona de Monstruos esté llena.
 # Se compila igual que el oficial (musl, estático).
 # Se ejecuta al cambiar un parche y una vez al día, por si Project Ignis actualizó el motor.
 name: Motor 4RMAss

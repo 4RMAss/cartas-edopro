@@ -8,6 +8,8 @@ local FLAG_DEFHINT=id+500  -- aviso en la carta: está en Posición de Defensa (
 --efecto del motor 4RMAss (core/orichalcos-ataque-zona-mt.patch): el monstruo puede atacar y ser tributado
 --desde la zona S/T, y solo se le puede atacar si su dueño no tiene monstruos en la Zona de Monstruos
 local EFFECT_SZONE_ATTACK=276447239
+--efecto del motor 4RMAss: al invocar, el jugador puede elegir una casilla de su zona S/T para el monstruo
+local EFFECT_SZONE_SUMMON=276447998
 --"The Fang of Critias", "The Eye of Timaeus" y "The Claw of Hermos" (oficiales; las
 --versiones Anime los llevan como alias, así que IsCode las reconoce también)
 local CARD_CRITIAS,CARD_TIMAEUS,CARD_HERMOS=11082056,1784686,46232525
@@ -78,22 +80,27 @@ function s.addmove(c,reset)
 	e4:SetOperation(s.moveop)
 	if reset then e4:SetReset(reset) end
 	c:RegisterEffect(e4)
-	--You can Summon monsters to your Spell & Trap Zones: right after you Summon them, you can put them there
-	--(es un efecto que se activa, así los efectos de "cuando se invoca" del monstruo no se pierden)
+	--You can Summon monsters to your Spell & Trap Zones: al invocar boca arriba, eliges la casilla
+	--entre tu Zona de Monstruos y tu zona S/T (motor 4RMAss)
 	local e5=Effect.CreateEffect(c)
-	e5:SetDescription(aux.Stringid(id,1))
-	e5:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_TRIGGER_O)
-	e5:SetCode(EVENT_SUMMON_SUCCESS)
-	e5:SetProperty(EFFECT_FLAG_DELAY)
+	e5:SetType(EFFECT_TYPE_FIELD)
+	e5:SetCode(EFFECT_SZONE_SUMMON)
+	e5:SetProperty(EFFECT_FLAG_PLAYER_TARGET)
 	e5:SetRange(LOCATION_SZONE)
-	e5:SetCondition(s.sumcon)
-	e5:SetTarget(s.sumtg)
-	e5:SetOperation(s.sumop)
+	e5:SetTargetRange(1,0)
 	if reset then e5:SetReset(reset) end
 	c:RegisterEffect(e5)
-	local e6=e5:Clone()
-	e6:SetCode(EVENT_SPSUMMON_SUCCESS)
+	--los monstruos invocados así en la zona S/T reciben lo mismo que los movidos
+	local e6=Effect.CreateEffect(c)
+	e6:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_CONTINUOUS)
+	e6:SetCode(EVENT_SUMMON_SUCCESS)
+	e6:SetRange(LOCATION_SZONE)
+	e6:SetOperation(s.sumop)
+	if reset then e6:SetReset(reset) end
 	c:RegisterEffect(e6)
+	local e6b=e6:Clone()
+	e6b:SetCode(EVENT_SPSUMMON_SUCCESS)
+	c:RegisterEffect(e6b)
 	--aviso de Posición de Defensa en los monstruos de la zona S/T
 	local e7=Effect.CreateEffect(c)
 	e7:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_CONTINUOUS)
@@ -215,32 +222,17 @@ function s.moveop(e,tp,eg,ep,ev,re,r,rp)
 	local g=Duel.SelectMatchingCard(tp,s.mzfilter,tp,LOCATION_MZONE,0,1,ft,nil)
 	for tc in g:Iter() do s.toszone(tc,tp) end
 end
---monstruos que acabas de invocar: puedes ponerlos en tu zona S/T
+--monstruos que acabas de invocar directamente en tu zona S/T
 function s.sumfilter(c,tp)
-	return c:IsFaceup() and c:IsControler(tp) and c:IsLocation(LOCATION_MZONE) and c:IsSummonPlayer(tp)
-end
-function s.sumcon(e,tp,eg,ep,ev,re,r,rp)
-	return eg:IsExists(s.sumfilter,1,nil,tp)
-end
-function s.sumtg(e,tp,eg,ep,ev,re,r,rp,chk)
-	if chk==0 then return Duel.GetLocationCount(tp,LOCATION_SZONE)>0 end
-	local g=eg:Filter(s.sumfilter,nil,tp)
-	g:KeepAlive()
-	e:SetLabelObject(g)
+	return c:IsFaceup() and c:IsMonster() and c:IsControler(tp) and c:IsLocation(LOCATION_SZONE)
+		and c:GetFlagEffect(FLAG_MOVED)==0
 end
 function s.sumop(e,tp,eg,ep,ev,re,r,rp)
-	local sg=e:GetLabelObject()
-	if not sg then return end
-	local g=sg:Filter(s.sumfilter,nil,tp)
-	sg:DeleteGroup()
-	e:SetLabelObject(nil)
-	local ft=Duel.GetLocationCount(tp,LOCATION_SZONE)
-	if #g==0 or ft<=0 then return end
-	if #g>1 then
-		Duel.Hint(HINT_SELECTMSG,tp,aux.Stringid(id,1))
-		g=g:Select(tp,1,math.min(ft,#g),nil)
+	for tc in eg:Filter(s.sumfilter,nil,tp):Iter() do
+		tc:RegisterFlagEffect(FLAG_MOVED,RESET_EVENT+RESETS_STANDARD,0,1)
+		s.giveszone(tc)
+		s.poshint(tc)
 	end
-	for tc in g:Iter() do s.toszone(tc,tp) end
 end
 function s.toszone(tc,tp)
 	if Duel.GetLocationCount(tp,LOCATION_SZONE)<=0 or not tc:IsFaceup() then return end
