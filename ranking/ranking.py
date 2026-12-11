@@ -62,7 +62,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.41"
+VERSION = "3.42"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -1493,7 +1493,7 @@ def head_to_head(duels):
 
 # ---------------------------------------------------------------- páginas
 CSS = """
-body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:0;background:#0f1320;color:#e8ecf5}
+body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:0;background:#0f1320;color:#e8ecf5;overflow-x:clip}
 main{max-width:780px;margin:0 auto;padding:16px}a{color:#9fb3ff}
 h1{font-size:1.35rem;margin:.2em 0}h2{font-size:1.05rem;margin:1.6em 0 .5em;color:#9fb3ff}
 p.sub{color:#9aa3b8;margin:.2em 0 1em}
@@ -1529,9 +1529,26 @@ padding:4px 10px;font-size:.85rem;color:#c9d3f2;text-decoration:none}.tabs a.on{
 .bar{display:flex;height:30px;border-radius:8px;overflow:hidden;margin:12px 0 6px;font-weight:700;font-size:.9rem}
 .bar div{display:flex;align-items:center;justify-content:center;white-space:nowrap;transition:width .3s}
 #fa{background:#2f6a9a}#fb{background:#9a3a4a}
-.bracket{display:flex;gap:14px;overflow-x:auto;padding:6px 2px 10px}
-.round{display:flex;flex-direction:column;justify-content:space-around;gap:10px;min-width:150px}
-.round h4{margin:0 0 4px;font-size:.82rem;color:#9fb3ff;text-align:center}
+.bk-wrap{overflow-x:auto;padding:4px 6px 12px;-webkit-overflow-scrolling:touch;width:100vw;box-sizing:border-box;margin-left:calc(50% - 50vw)}
+.bk-tip{margin:2px 0 6px;font-size:.8rem;color:#8d96ad}.bk{position:relative;margin:0 auto}.bk-lines{position:absolute;left:0;top:0;pointer-events:none}
+.bk-lines path{fill:none;stroke-width:2;stroke-linejoin:round}.bk-lines .g{stroke:#3a4468}.bk-lines .v{stroke:#7ee2a1;stroke-width:3}
+.bk-h{position:absolute;text-align:center;font-size:.8rem;font-weight:700;color:#9fb3ff;white-space:nowrap}
+.bk-h.fin{color:#ffd56b;font-size:.95rem;letter-spacing:.04em;text-transform:uppercase}
+.bk-s{position:absolute;box-sizing:border-box;display:flex;align-items:center;gap:5px;padding:4px 6px 4px 4px;background:#171c2e;
+border:1px solid #2a3150;border-radius:8px;font-size:.84rem}
+.bk-s.R{flex-direction:row-reverse;padding:4px 4px 4px 6px;text-align:right}
+.bk-s .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bk-s .sc{font-size:1rem;min-width:12px;text-align:center}
+.bk-s.w{border-color:#3f8a5c;background:#17291f}.bk-s.w .nm{color:#7ee2a1;font-weight:700}.bk-s.l{opacity:.62}
+.bk-s.bye,.bk-s.tbd{border-style:dashed;background:#121626;color:#7f88a0;font-style:italic;justify-content:center}.bk-s.bye .nm,.bk-s.tbd .nm{text-align:center}
+.bk-av{display:inline-block;flex:none;width:40px;height:40px;border-radius:6px;background:#2a2550 50% 50%/cover no-repeat;
+border:1px solid #3c4878;box-sizing:border-box}
+.bk-av.ini{display:inline-flex;align-items:center;justify-content:center;font-size:.7rem;font-weight:800;color:#d9ccff;font-style:normal}
+.bk-s.w .bk-av{border-color:#7ee2a1}
+.bk-champ{position:absolute;box-sizing:border-box;display:flex;align-items:center;justify-content:center;gap:10px;padding:8px;
+background:#3a3216;border:1px solid #ffd56b;border-radius:12px}
+.bk-champ small{display:block;color:#ffd56b;font-size:.75rem}.bk-champ b{color:#ffe9a8;font-size:1.05rem}
+.bk-av.big{width:62px;height:62px;border:2px solid #ffd56b}
 .vs{position:relative;display:flex;height:170px;border-radius:14px;overflow:hidden;margin:10px 0 14px;background:#0b0e18;border:1px solid #2a3150;box-shadow:0 6px 24px #0009}
 .vs-side{position:relative;flex:1;overflow:hidden}
 .vs-l{clip-path:polygon(0 0,100% 0,86% 100%,0 100%);margin-right:-7%}
@@ -1888,23 +1905,99 @@ def matchups_html(hc):
 
 
 def bracket_html(t):
-    names = {1: "Final", 2: "Semifinal", 4: "Cuartos de final", 8: "Octavos de final"}
-    cols = []
-    for rnd in t["bracket"]:
+    """Llaves a dos lados (como un cuadro de torneo): la mitad de arriba entra por la izquierda, la de abajo por la
+    derecha y los dos finalistas se encuentran en el centro. Las líneas unen cada llave con la siguiente ronda y el
+    camino del ganador va en verde."""
+    names = {1: "Final", 2: "Semifinal", 4: "Cuartos de final", 8: "Octavos de final", 16: "Dieciseisavos"}
+    rounds = t["bracket"]
+    if not rounds:
+        return ""
+    pchars = t.get("pchars") or {}
+    W, H, G, Q, C, CF, TOP = 152, 50, 6, 22, 20, 16, 34  # ancho/alto de casilla, separaciones y espacio de arriba
+    S = len(rounds) - 1  # rondas por lado (sin la final)
+
+    def slot(p, w, win, x, y, side, bye=False):
+        st = f"left:{x}px;top:{y - H / 2:.0f}px;width:{W}px;height:{H}px"
+        if p is None:
+            return f'<div class="bk-s tbd {side}" style="{st}"><span class="nm">Por definir</span></div>'
+        if p == BYE:
+            return f'<div class="bk-s bye {side}" style="{st}"><span class="nm">—</span></div>'
+        cls = " w" if win == p else (" l" if win else "")
+        ch = pchars.get(p.lower())
+        pic = avatar(ch, "bk-av") if ch else '<span class="bk-av ini">?</span>'
+        tip = html.escape(p + (f" · {ch}" if ch else ""))
+        sc = "" if bye else w  # si pasa directo no hay marcador
+        return (f'<div class="bk-s{cls} {side}" style="{st}" title="{tip}">{pic}'
+                f'<span class="nm">{html.escape(p)}</span><b class="sc">{sc}</b></div>')
+
+    # alturas (centro de cada casilla) de un lado: la 1.ª ronda en parejas, y cada ronda siguiente al medio de su llave
+    ys = []
+    if S:
+        n0 = len(rounds[0])  # casillas por lado en la 1.ª ronda = llaves de la ronda
+        ys.append([TOP + H / 2 + i * (H + G) + (i // 2) * Q for i in range(n0)])
+        for r in range(1, S):
+            prev = ys[-1]
+            ys.append([(prev[2 * k] + prev[2 * k + 1]) / 2 for k in range(len(prev) // 2)])
+        yf = (ys[-1][0] + ys[-1][1]) / 2
+        height = ys[0][-1] + H / 2 + 8
+    else:
+        yf = TOP + H / 2
+        height = yf + H / 2 + 8
+    champ = rounds[-1][0]["winner"]
+    need = H / 2 + 30 + 92  # sitio sobre la final para el campeón
+    if champ not in (None, BYE) and yf < need:
+        d = need - yf
+        ys = [[y + d for y in col] for col in ys]
+        yf += d
+        height += d
+    top_h = (ys[0][0] if ys else yf) - H / 2 - 26
+    width = 2 * S * (W + C) + 2 * W + CF
+    boxes, lines, glines, heads = [], [], [], []
+
+    def colx(r, side):
+        return r * (W + C) if side == "L" else width - W - r * (W + C)
+
+    for r in range(S):
+        rnd = rounds[r]
+        half = len(rnd) // 2
         title = names.get(len(rnd), f"Ronda de {2 * len(rnd)}")
-        boxes = []
-        for m in rnd:
-            def cell(p, w):
-                if p is None:
-                    return '<div><span class="tbd">Por definir</span></div>'
-                if p == BYE:
-                    return '<div><span class="tbd">—</span></div>'
-                cls = ' class="w"' if m["winner"] == p else ""
-                pc = avatar((t.get("pchars") or {}).get(p.lower()))
-                return f'<div><span{cls}>{pc}{html.escape(p)}</span><b>{w}</b></div>'
-            boxes.append(f'<div class="match">{cell(m["a"], m["wa"])}{cell(m["b"], m["wb"])}</div>')
-        cols.append(f'<div class="round"><h4>{title}</h4>{"".join(boxes)}</div>')
-    return f'<div class="bracket">{"".join(cols)}</div>'
+        for side, ms in (("L", rnd[:half]), ("R", rnd[half:])):
+            x = colx(r, side)
+            heads.append(f'<div class="bk-h" style="left:{x}px;top:{top_h:.0f}px;width:{W}px">{title}</div>')
+            for k, m in enumerate(ms):
+                ya, yb = ys[r][2 * k], ys[r][2 * k + 1]
+                bye = BYE in (m["a"], m["b"])
+                boxes.append(slot(m["a"], m["wa"], m["winner"], x, ya, side, bye))
+                boxes.append(slot(m["b"], m["wb"], m["winner"], x, yb, side, bye))
+                # corchete hacia la siguiente ronda
+                x0 = x + W if side == "L" else x
+                xm = x0 + C / 2 if side == "L" else x0 - C / 2
+                x1 = x0 + C if side == "L" else x0 - C
+                ym = (ya + yb) / 2
+                lines.append(f"M{x0} {ya:.0f}H{xm}M{x0} {yb:.0f}H{xm}M{xm} {ya:.0f}V{yb:.0f}M{xm} {ym:.0f}H{x1}")
+                wn = m["winner"]
+                if wn not in (None, BYE):
+                    yw = ya if wn == m["a"] else yb
+                    glines.append(f"M{x0} {yw:.0f}H{xm}V{ym:.0f}H{x1}")
+    # final en el centro
+    fm = rounds[-1][0]
+    xl = S * (W + C)
+    xr = xl + W + CF
+    heads.append(f'<div class="bk-h fin" style="left:{xl}px;top:{yf - H / 2 - 26:.0f}px;width:{2 * W + CF}px">Final</div>')
+    boxes.append(slot(fm["a"], fm["wa"], fm["winner"], xl, yf, "L"))
+    boxes.append(slot(fm["b"], fm["wb"], fm["winner"], xr, yf, "R"))
+    lines.append(f"M{xl + W} {yf:.0f}H{xr}")
+    if fm["winner"] not in (None, BYE):
+        ch = pchars.get(fm["winner"].lower())
+        pic = avatar(ch, "bk-av big") if ch else ""
+        boxes.append(f'<div class="bk-champ" style="left:{xl}px;top:{yf - H / 2 - 30 - 88:.0f}px;width:{2 * W + CF}px">'
+                     f'{pic}<div><small>🏆 Campeón</small><b>{html.escape(fm["winner"])}</b></div></div>')
+    svg = (f'<svg class="bk-lines" width="{width}" height="{height:.0f}" viewBox="0 0 {width} {height:.0f}">'
+           f'<path d="{"".join(lines)}" class="g"/><path d="{"".join(glines)}" class="v"/></svg>')
+    tip = (f'<style>@media(min-width:{width + 14}px){{.bk-tip.w{width}{{display:none}}}}</style>'
+           f'<p class="bk-tip w{width}">↔ Desliza a los lados para ver todo el cuadro.</p>')
+    return (f'{tip}<div class="bk-wrap"><div class="bk" style="width:{width}px;height:{height:.0f}px">'
+            f'{svg}{"".join(heads)}{"".join(boxes)}</div></div>')
 
 
 def tour_champion(t):
