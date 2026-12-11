@@ -1,0 +1,15 @@
+diff --git a/interpreter.cpp b/interpreter.cpp
+index a172686..c4a3483 100644
+--- a/interpreter.cpp
++++ b/interpreter.cpp
+@@ -285,6 +285,10 @@ bool interpreter::load_card_script(uint32_t code) {
+ 		lua_setglobal(current_state, "self_table");	//-1
+ 	}
+ 	const auto res = pduel->read_script(format_to(code_buf, "c%u.lua", code));
++	//4RMAss: complemento solo del servidor. Si existe "cXXXX_4rmass.lua", se carga encima del script de la
++	//carta (con el mismo self_table), para sumarle efectos sin tocar el script oficial ni el EDOPro de los jugadores.
++	if(res)
++		pduel->read_script(format_to(code_buf, "c%u_4rmass.lua", code));
+ 	{
+ 		//self_table=nil
+ 		lua_pushnil(current_state);					//+1

@@ -6,6 +6,9 @@
 #    Monstruo Principal.
 #  - battle-phase-otra-vez.patch: Duel.ConductBattlePhaseAgain(jugador), para cartas que hacen
 #    "la Battle Phase otra vez este turno" desde la Main Phase 2 (sin pasar de turno).
+#  - complementos-server.patch: después del script de una carta (cXXXX.lua) carga también
+#    "cXXXX_4rmass.lua" si existe (carpeta script/complementos/), para sumarle efectos solo en este
+#    servidor sin tocar el script oficial ni el EDOPro de los jugadores.
 #  - orichalcos-ataque-zona-mt.patch: los monstruos que "The Seal of Orichalcos (Anime)" movió a la
 #    Zona de Magia/Trampa pueden atacar, ser tributados, ser equipados y cambiar de posición desde ahí
 #    (efecto 276447239); solo se les puede atacar si su dueño no tiene monstruos en la Zona de Monstruos;
