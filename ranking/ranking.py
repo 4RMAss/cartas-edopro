@@ -9,8 +9,8 @@ con un personaje débil contra uno fuerte vale más. Los torneos se definen en t
 Desde /admin, 4RMAss puede anular un resultado o cambiar el ganador.
 
 tiers.json, torneos.json, personajes.json y este mismo programa se actualizan solos desde el
-repositorio de GitHub cada 10 minutos. nerfeos.json (sacado de las banlists por personaje) sirve
-para avisar de los duelos en que alguien usó cartas nerfeadas para su personaje.
+repositorio de GitHub cada 10 minutos. Los duelos en que alguien usó cartas que no son de su personaje
+(no están en ninguno de sus decks) llevan un aviso con el nombre de esas cartas.
 personajes_img.json trae la imagen de cada personaje (se muestra al lado de los ganadores).
 
 Solo usa la biblioteca estándar de Python 3.
@@ -65,7 +65,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.48"
+VERSION = "3.50"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -182,6 +182,7 @@ class Characters:
         self.weight = {}
         self.unseen = 1.0
         self.rules = []   # [(personajes, cartas, con, sin)] para separar personajes parecidos (Jaden / Hao)
+        self.union = {}   # personaje -> todas las cartas de sus decks
         self.lock = threading.Lock()
 
     def load(self):
@@ -196,16 +197,18 @@ class Characters:
         except Exception as exc:
             print("personajes.json no válido:", exc, flush=True)
             return
-        decks, df = [], Counter()
+        decks, df, unions = [], Counter(), {}
         for char, lists in data["characters"].items():
             union = set()
             for keys in lists:
                 decks.append((char, set(keys)))
                 union |= set(keys)
             df.update(union)
+            unions[char] = union
         n = max(1, len(data["characters"]))
         with self.lock:
             self.decks = decks
+            self.union = unions
             self.map = {int(k): v for k, v in data["map"].items()}
             # las cartas que usan muchos personajes (Pot of Greed...) pesan poco
             self.weight = {k: math.log(1 + n / c) for k, c in df.items()}
@@ -241,6 +244,21 @@ class Characters:
                         break
         pct = round(100 * best_score)
         return (best if pct >= MIN_PCT else None), pct
+
+
+    def foreign(self, char, cards):
+        """Cartas del deck que no están en ningún deck de ese personaje (sin repetir, en orden)."""
+        if not char or not cards:
+            return []
+        with self.lock:
+            ref = self.union.get(char)
+            if not ref:
+                return []
+            out = []
+            for c in cards:
+                if self.map.get(c, ("id", c)) not in ref and c not in out:
+                    out.append(c)
+            return out
 
 
 CHAR = Characters()
@@ -544,6 +562,9 @@ def init_db():
         con.execute("create table if not exists addons_off(code integer primary key)")
         # nombre cambiado a mano desde /admin (el torneo conserva su id, así no se pierde nada)
         con.execute("create table if not exists tour_names(tid text primary key, name text)")
+        # categoría Robo de cartas: por cada match ganado, el ganador se queda con 1 carta del deck del que perdió
+        con.execute("""create table if not exists steals(id integer primary key autoincrement, tid text, mkey text,
+            ts integer, winner text, loser text, card integer, wchar text, lchar text, unique(tid, mkey))""")
 
 
 def scan_once():
@@ -731,8 +752,9 @@ def load_duels(limit=None):
         if d["annulled"] == -1:  # restaurado a mano desde /admin: cuenta normal
             d["annulled"] = 0
         d["decks"] = decks
-        d["nerf"] = [[NERF.check(d["chars"][t][i][0], decks[t][i] if i < len(decks[t]) else [])
-                      for i in range(len(d["team" + str(t)]))] for t in (0, 1)]
+        # cartas que no son del personaje con el que se le reconoció (se avisan en la lista de duelos)
+        d["foreign"] = [[CHAR.foreign(d["chars"][t][i][0], decks[t][i] if i < len(decks[t]) else [])
+                         for i in range(len(d["team" + str(t)]))] for t in (0, 1)]
         d["final"] = d["corrected"] if d["corrected"] is not None else d["winner"]
         # Si alguien se desconectó o se le cerró el juego, el duelo no cuenta para el ranking
         # (salvo que 4RMAss le ponga un ganador desde /admin)
@@ -978,6 +1000,156 @@ def admin_names_html(tours):
             f'<details class="tours"><summary>Ver todos los torneos ({len(tours)})</summary>{rows}</details>')
 
 
+def load_steals():
+    """{id del torneo: [robos en orden]} de la categoría Robo de cartas."""
+    out = {}
+    try:
+        with db_lock, db() as con:
+            con.row_factory = sqlite3.Row
+            for r in con.execute("select * from steals order by ts, id"):
+                out.setdefault(r["tid"], []).append(dict(r))
+    except Exception:
+        pass
+    return out
+
+
+def card_label(cid):
+    n = card_names().get(int(cid))
+    if not n:
+        n = (load_json(DECKS, {}).get("nombres") or {}).get(str(cid))
+    return n or f"Carta {cid}"
+
+
+def tour_matches(t, duels):
+    """Partidas ganadas en un torneo: un match (al mejor de 3 en la misma sala) o un duelo suelto.
+    [{key, ts, winner, loser, wchar, lchar, score, deck}] — deck: el deck del que perdió en su último duelo."""
+    groups = {}
+    for d in duels:
+        if d.get("tour") is None or d["tour"]["id"] != t["id"] or not valid_duel(d):
+            continue
+        key = d["match"]["id"] if d.get("match") else d["file"]
+        groups.setdefault(key, []).append(d)
+    out = []
+    for key, ds in groups.items():
+        ds.sort(key=lambda d: d["ts"])
+        wins = Counter()
+        for d in ds:
+            if d["final"] in (0, 1):
+                wins[" & ".join(d["team" + str(d["final"])])] += 1
+        if not wins:
+            continue
+        last = ds[-1]
+        sides = [" & ".join(last["team0"]), " & ".join(last["team1"])]
+        if wins[sides[0]] == wins[sides[1]]:
+            continue  # todavía empatados (el match no terminó)
+        w = 0 if wins[sides[0]] > wins[sides[1]] else 1
+        if last.get("match") and not last["match"]["done"]:
+            continue
+        chars = [last["chars"][x][0][0] if last["chars"][x] else None for x in (0, 1)]
+        deck = last.get("decks", [[], []])[1 - w]
+        out.append({"key": key, "ts": last["ts"], "winner": sides[w], "loser": sides[1 - w],
+                    "wchar": chars[w], "lchar": chars[1 - w], "score": f"{wins[sides[w]]}-{wins[sides[1 - w]]}",
+                    "deck": deck[0] if deck else []})
+    return sorted(out, key=lambda m: -m["ts"])
+
+
+def robo_rules_text():
+    return ("Robo de cartas: todos empiezan con el deck inicial de su personaje (el del apartado Decks). "
+            "Por cada match que gana, el ganador se queda con 1 carta del deck del que perdió y la suma al deck de "
+            "su personaje; el que perdió ya no puede usarla en este torneo. Las cartas robadas solo valen en este torneo.")
+
+
+def robo_html(t):
+    """Registro de robos de un torneo de la categoría Robo de cartas (página pública del torneo)."""
+    pc = t["pchars"]
+    rows = "".join(
+        f'<div class="tline">🃏 <b>{html.escape(x["winner"])}</b>{" (" + html.escape(x["wchar"]) + ")" if x["wchar"] else ""} '
+        f'le robó <b>«{html.escape(card_label(x["card"]))}»</b> a <b>{html.escape(x["loser"])}</b>'
+        f'{" (" + html.escape(x["lchar"]) + ")" if x["lchar"] else ""}'
+        f'<span class="muted"> · {datetime.fromtimestamp(x["ts"], TZ).strftime("%d/%m %H:%M")}</span></div>'
+        for x in reversed(t["steals"])) or '<p class="sub">Todavía no hay robos anotados.</p>'
+    won, lost = {}, {}
+    for x in t["steals"]:
+        won.setdefault(x["winner"].lower(), []).append(x["card"])
+        lost.setdefault(x["loser"].lower(), []).append(x["card"])
+    people = []
+    for u in sorted(t["everyone"], key=str.lower):
+        k = u.lower()
+        if k not in won and k not in lost:
+            continue
+        g = ", ".join(f"«{html.escape(card_label(c))}»" for c in won.get(k, [])) or "—"
+        l_ = ", ".join(f"«{html.escape(card_label(c))}»" for c in lost.get(k, [])) or "—"
+        people.append(f'<div class="duel"><b>{avatar(pc.get(k))}{html.escape(u)}</b>'
+                      f'<div class="tline">➕ Ganó: {g}</div><div class="tline">➖ Perdió: {l_}</div></div>')
+    people_html = (f'<details class="tours"><summary>Cartas ganadas y perdidas de cada uno</summary>{"".join(people)}</details>'
+                   if people else "")
+    return (f'<h2>🃏 Robo de cartas</h2><p class="sub">{html.escape(robo_rules_text())}</p>'
+            f'<p class="sub"><a href="/decks">Ver los decks iniciales de los personajes</a></p>{rows}{people_html}')
+
+
+def admin_robo_html(duels, tours):
+    """Anotar qué carta robó cada ganador (categoría Robo de cartas)."""
+    now = time.time()
+    rts = [t for t in sorted(tours, key=lambda t: -t["start"]) if t["robo"] and t["end"] > now - 60 * 86400]
+    if not rts:
+        return ('<h2 id="robos">🃏 Robo de cartas</h2><p class="sub">No hay torneos de la categoría Robo de cartas. '
+                'Para crear uno, marca «🃏 Robo de cartas» al crear el torneo.</p>')
+    parts = []
+    for t in rts:
+        done = {x["mkey"]: x for x in t["steals"]}
+        lost = {}
+        for x in t["steals"]:
+            lost.setdefault(x["loser"].lower(), Counter())[x["card"]] += 1
+        items = []
+        for m in tour_matches(t, duels):
+            when = datetime.fromtimestamp(m["ts"], TZ).strftime("%d/%m %H:%M")
+            head = (f'<b>{html.escape(m["winner"])}</b>{" (" + html.escape(m["wchar"]) + ")" if m["wchar"] else ""} ganó a '
+                    f'<b>{html.escape(m["loser"])}</b>{" (" + html.escape(m["lchar"]) + ")" if m["lchar"] else ""}'
+                    f'<span class="muted"> · {m["score"]} · {when}</span>')
+            x = done.get(m["key"])
+            if x:
+                items.append(f'<div class="duel">{head}<div class="tline">🃏 Robó <b>«{html.escape(card_label(x["card"]))}»</b></div>'
+                             f'<form method="post" action="/admin"><input type="hidden" name="f" value="{x["id"]}">'
+                             f'<button class="r" name="a" value="robo_quitar">Quitar este robo</button></form></div>')
+                continue
+            cnt = Counter(m["deck"])
+            opts = "".join(f'<option value="{c}">{html.escape(card_label(c))}{" ×" + str(n) if n > 1 else ""}</option>'
+                           for c, n in sorted(cnt.items(), key=lambda kv: card_label(kv[0]).lower()))
+            if not opts:
+                items.append(f'<div class="duel">{head}<div class="muted">No se pudo leer el deck del que perdió.</div></div>')
+                continue
+            hidden = "".join(f'<input type="hidden" name="{k}" value="{html.escape(str(v or ""))}">' for k, v in
+                             (("tid", t["id"]), ("mkey", m["key"]), ("ganador", m["winner"]), ("perdedor", m["loser"]),
+                              ("pg", m["wchar"]), ("pp", m["lchar"]), ("ts", m["ts"])))
+            items.append(f'<div class="duel">{head}<form method="post" action="/admin" class="score">{hidden}'
+                         f'<select name="carta">{opts}</select><button name="a" value="robo">🃏 Anotar robo</button></form></div>')
+        body = "".join(items) or '<p class="sub">Todavía no hay matches terminados en este torneo.</p>'
+        parts.append(f'<details class="tours"{" open" if t["state"] != "Terminado" else ""}><summary>'
+                     f'{html.escape(t["name"])} · {html.escape(t["state"])} · {len(t["steals"])} robo(s)</summary>{body}</details>')
+    return (f'<h2 id="robos">🃏 Robo de cartas</h2><p class="sub">Por cada match ganado, elige la carta del deck del que '
+            f'perdió que se llevó el ganador. Quedan anotadas en la página del torneo.</p>{"".join(parts)}')
+
+
+def admin_add_steal(form):
+    g = lambda k: (form.get(k) or [""])[0].strip()
+    try:
+        card, ts = int(g("carta")), int(float(g("ts") or 0))
+    except ValueError:
+        return "⚠ Elige la carta que robó."
+    if not g("tid") or not g("mkey") or not g("ganador") or not g("perdedor"):
+        return "⚠ Faltan datos del match."
+    with db_lock, db() as con:
+        con.execute("insert or replace into steals(tid, mkey, ts, winner, loser, card, wchar, lchar) values(?,?,?,?,?,?,?,?)",
+                    (g("tid"), g("mkey"), ts or int(time.time()), g("ganador"), g("perdedor"), card, g("pg"), g("pp")))
+    return f"✅ Anotado: {g('ganador')} le robó «{card_label(card)}» a {g('perdedor')}."
+
+
+def admin_del_steal(sid):
+    with db_lock, db() as con:
+        con.execute("delete from steals where id=?", (sid,))
+    return "✅ Robo quitado."
+
+
 def load_admin_tours():
     """Torneos creados desde la página de administración (con la imagen de participantes)."""
     try:
@@ -1087,6 +1259,12 @@ def chars_ok(t, d):
                 continue
             got = d["chars"][s][i][0] if i < len(d["chars"][s]) else None
             if not got or not char_match(want, got):
+                stolen = (t.get("stolen_by") or {}).get(n.lower()) if t.get("robo") else None
+                deck = d["decks"][s][i] if stolen and i < len(d.get("decks", [[], []])[s]) else None
+                if deck:  # se vuelve a reconocer sin las cartas que robó en este torneo
+                    got = CHAR.detect([c for c in deck if c not in stolen])[0]
+                    if got and char_match(want, got):
+                        continue
                 return False
     return True
 
@@ -1139,6 +1317,7 @@ def tournaments_info():
     scores = load_tour_scores()
     ends = load_tour_end()
     renamed = load_tour_names()
+    steals = load_steals()
     for t in (load_json(TOURN, {}).get("torneos") or []) + load_admin_tours():
         try:
             unit_of = {}   # frozenset(miembros en minúsculas) -> nombre del jugador o del equipo
@@ -1209,6 +1388,10 @@ def tournaments_info():
                 "format": fmt,
                 "label": label,
                 "category": str(t.get("categoria") or "").strip() or label,
+                "robo": bool(t.get("robo")) or str(t.get("categoria") or "").strip().lower() == "robo de cartas",
+                "steals": steals.get(tid, []),
+                "stolen_by": {k: {x["card"] for x in steals.get(tid, []) if x["winner"].lower() == k}
+                              for k in {x["winner"].lower() for x in steals.get(tid, [])}},
                 "open": open_,
                 "signups": signups,
                 "bo": max(1, int(t.get("al_mejor_de") or 1)),
@@ -1873,11 +2056,11 @@ background:#3a3216;border:1px solid #ffd56b;border-radius:12px}
 .match{background:#171c2e;border:1px solid #2a3150;border-radius:8px;font-size:.85rem}
 .match div{display:flex;justify-content:space-between;padding:5px 8px}.match div+div{border-top:1px solid #232a42}
 .match .w{color:#7ee2a1;font-weight:700}.match .av{width:20px;height:20px;margin-right:4px;border-width:1px}
-form.nt label{display:flex;flex-direction:column;gap:3px;margin:7px 0;font-size:.85rem;color:#b9c4e6}
+form.nt label{display:flex;flex-direction:column;gap:3px;margin:7px 0;font-size:.85rem;color:#b9c4e6}form.nt label.chk{flex-direction:row;align-items:center;gap:8px;color:#ffd56b}form.nt label.chk input{width:auto}
 form.nt input,form.nt select,form.score input{background:#0f1320;color:#e8ecf5;border:1px solid #3c4878;border-radius:7px;padding:7px;font-size:.9rem}
 #t_tab input{width:100%;box-sizing:border-box}#t_tab input.bad{border-color:#ff6b6b;background:#2a1418}#t_tab input.new{border-color:#d9b44a}
 #t_tab td{padding:4px}form.score{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 0;border-top:1px solid #232a42;font-size:.88rem}
-form.score input{width:46px;padding:5px}.okmsg{background:#173a26;border-radius:8px;padding:8px 10px}.tline{margin:5px 0;line-height:1.5}.tchar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px}.th3{margin:.8em 0 .3em;font-size:1rem;color:#ffd56b}.tpods{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0 8px}.tpods span{background:#171c2e;border:1px solid #2a3150;border-radius:9px;padding:6px 10px;font-weight:700}.tpods span.muted{background:none;border:0;font-weight:400}.adm-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 4px;position:sticky;top:0;z-index:5;background:#0f1320;padding:6px 0}.adm-tabs a{text-decoration:none;font-size:.88rem;font-weight:600;padding:7px 11px;border-radius:9px;background:#1a2040;border:1px solid #3a4468;color:#e8ecff}.adm-tabs a.on{background:#ffd56b;color:#1b1600;border-color:#ffd56b}.errmsg{background:#4a1f26;border-radius:8px;padding:8px 10px}.match .tbd{color:#7f88a0;font-style:italic}
+form.score input{width:46px;padding:5px}.okmsg{background:#173a26;border-radius:8px;padding:8px 10px}.tline{margin:5px 0;line-height:1.5}.tchar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px}.th3{margin:.8em 0 .3em;font-size:1rem;color:#ffd56b}.tpods{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0 8px}.tpods span{background:#171c2e;border:1px solid #2a3150;border-radius:9px;padding:6px 10px;font-weight:700}.tpods span.muted{background:none;border:0;font-weight:400}.adm-sec [id]{scroll-margin-top:130px}.adm-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 4px;position:sticky;top:0;z-index:5;background:#0f1320;padding:6px 0}.adm-tabs a{text-decoration:none;font-size:.88rem;font-weight:600;padding:7px 11px;border-radius:9px;background:#1a2040;border:1px solid #3a4468;color:#e8ecff}.adm-tabs a.on{background:#ffd56b;color:#1b1600;border-color:#ffd56b}.errmsg{background:#4a1f26;border-radius:8px;padding:8px 10px}.match .tbd{color:#7f88a0;font-style:italic}
 .usage{display:flex;align-items:center;gap:8px;margin:4px 0;font-size:.88rem}
 .usage .lbl{width:150px;flex-shrink:0}.usage .b{height:14px;background:#5b4bb0;border-radius:4px}
 .dl{font-size:.78rem;margin-left:6px;white-space:nowrap}
@@ -2133,12 +2316,18 @@ def duel_line(d, period=None):
     tour = (f' <a class="tour" style="text-decoration:none" href="/torneo{q(id=d["tour"]["id"])}">🏆 '
             f'{html.escape(d["tour"]["name"])}</a>' if d.get("tour") else "")
     warns = []
+    tr = d.get("tour") or {}
     for side in (0, 1):
-        for name, bad in zip(d["team" + str(side)], d.get("nerf", [[], []])[side]):
+        for i, (name, bad) in enumerate(zip(d["team" + str(side)], d.get("foreign", [[], []])[side])):
+            if bad and tr.get("robo"):  # en Robo de cartas, las cartas robadas en ese torneo sí valen
+                bad = [c for c in bad if c not in (tr.get("stolen_by") or {}).get(name.lower(), set())]
             if bad:
-                shown = ", ".join(bad[:4]) + (f" y {len(bad) - 4} más" if len(bad) > 4 else "")
-                warns.append(f'<div class="muted" title="{html.escape(", ".join(bad))}"><span class="warn">⚠ Nerfeo</span> '
-                             f'{html.escape(name)} usó: {html.escape(shown)}</div>')
+                ch = d["chars"][side][i][0] if i < len(d["chars"][side]) else None
+                names = [card_label(c) for c in bad]
+                shown = ", ".join(names[:5]) + (f" y {len(names) - 5} más" if len(names) > 5 else "")
+                warns.append(f'<div class="muted" title="{html.escape(", ".join(names))}"><span class="warn">⚠ Cartas ajenas</span> '
+                             f'{html.escape(name)} usó cartas que no son de {html.escape(ch or "su personaje")}: '
+                             f'{html.escape(shown)}</div>')
     return f'{a} <b>vs</b> {b} {res}{tour}{how_html}<div class="muted">{meta}</div>{"".join(warns)}'
 
 
@@ -2367,6 +2556,8 @@ def tournament_body(t):
                      f'{t["bo"] // 2 + 1} duelo(s) primero.</p>{bracket_html(t)}')
     if t["format"] == "champions":
         parts.append(champions_html(t))
+    if t.get("robo"):
+        parts.append(robo_html(t))
     if t["format"] == "liga":
         parts.append(f'<h2>Tabla</h2><p class="sub">3 puntos por victoria y 1 por empate. {TIE_NOTE}</p>{league_table(t["rows"], 0, t["pchars"])}')
     return "".join(parts)
@@ -3173,7 +3364,7 @@ parecido (desde un {MIN_PCT}% de parecido).</p>{chars_table(chars)}
 <details class="tours"><summary>Ver los {len(period_duels)} duelos con sus repeticiones · {html.escape(period_label(key))}</summary>
 <p class="sub">Del más reciente al primero. ⬇ Repetición: descarga el duelo para verlo en EDOPro ({keep_text()}).
 En los matches hay un solo botón con todas sus repeticiones (un .zip), y aparece recién cuando el match termina.
-⚠ Nerfeo: el deck usó cartas nerfeadas para ese personaje; 4RMAss decide si lo anula.</p>{duel_html}</details>
+⚠ Cartas ajenas: el deck llevó cartas que no son de su personaje (se nombran); 4RMAss decide si lo anula.</p>{duel_html}</details>
 {errors_html()}
 <footer>Se cuenta por el nombre que usas en EDOPro. 4RMAss revisa y corrige los resultados. · v{VERSION}</footer>"""
     return page(body)
@@ -3320,7 +3511,7 @@ function payload(){var P=[];[].forEach.call(tab.rows,function(r,k){if(!k)return;
  if(i[0].value.trim())P.push({jugador:i[0].value.trim(),personaje:i[1].value.trim()})});
  function v(i){return $(i).value.trim()}
  return {nombre:v('t_nombre'),categoria:v('t_cat'),formato:v('t_fmt'),fin:v('t_fin'),al_mejor_de:v('t_bo'),grupos:v('t_ng'),
- clasifican:v('t_cl'),inicio_eliminacion:v('t_ko'),partidos:v('t_pp'),participantes:P}}
+ clasifican:v('t_cl'),inicio_eliminacion:v('t_ko'),partidos:v('t_pp'),robo:$('t_robo').checked,participantes:P}}
 $('t_prev').onclick=function(){var d=payload();if(d.participantes.length<2){st('Hacen falta al menos 2 participantes.');return}
  $('t_vista').innerHTML='<p class="muted">Armando los enfrentamientos…</p>';
  fetch('/admin',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},
@@ -3431,6 +3622,7 @@ Con «Ver enfrentamientos» ves quién juega contra quién y puedes cambiarlo a 
 <input type="hidden" name="datos" id="datos">
 <label>Nombre del torneo<input id="t_nombre" required maxlength="60"></label>
 <label>Categoría (apartado del Salón de la Fama)<input id="t_cat" list="l_cat" maxlength="60"></label>
+<label class="chk"><input type="checkbox" id="t_robo"> 🃏 Robo de cartas (por cada match ganado, el ganador se queda con 1 carta del deck del que perdió)</label>
 <label>Formato<select id="t_fmt"><option value="eliminacion">Eliminación directa</option><option value="liga">Liga</option>
 <option value="grupos">Fase de grupos</option><option value="grupos+eliminacion">Fase de grupos y eliminatoria</option>
 <option value="champions">Formato Champions (fase liga y eliminatoria)</option></select></label>
@@ -3749,7 +3941,9 @@ def admin_create_tournament(raw):
         bo = int(d.get("al_mejor_de") or 1)
     except ValueError:
         bo = 1
-    t = {"nombre": name, "categoria": str(d.get("categoria") or "").strip()[:60], "formato": fmt, "inicio": start,
+    robo = bool(d.get("robo"))
+    t = {"nombre": name, "categoria": str(d.get("categoria") or "").strip()[:60] or ("ROBO DE CARTAS" if robo else ""),
+         "robo": robo, "formato": fmt, "inicio": start,
          "fin": end, "al_mejor_de": bo if bo in (1, 3, 5) else 1, "personajes": {n: c for n, c in people if c},
          "puntos_al_crear": {n: round(pts.get(n.lower(), START_PLAYER)) for n in ranked}, "_admin": True}
     t.update(arr)
@@ -4142,11 +4336,11 @@ def render_admin(params=None):
 {nav}
 <section class="adm-sec" id="sec-duelos"><h2>Duelos</h2>
 <p class="sub">Los 150 más recientes. Los cambios se aplican al momento en el <a href="/">ranking</a>. Los duelos con
-<span class="warn">⚠ Nerfeo</span> usaron cartas nerfeadas para su personaje: puedes anularlos. Los que anules quedan
+<span class="warn">⚠ Cartas ajenas</span> llevaron cartas que no son de su personaje: puedes anularlos. Los que anules quedan
 en la pestaña «↩ Anulados», desde donde los puedes restaurar.</p>
 {''.join(items) or '<p class="sub">Todavía no hay duelos registrados.</p>'}</section>
 <section class="adm-sec" id="sec-anulados">{ann_sec}</section>
-<section class="adm-sec" id="sec-torneos">{signs_html}{admin_tournaments_html(all_duels, all_tours, _allp)}{admin_names_html(all_tours)}</section>
+<section class="adm-sec" id="sec-torneos">{signs_html}{admin_tournaments_html(all_duels, all_tours, _allp)}{admin_robo_html(all_duels, all_tours)}{admin_names_html(all_tours)}</section>
 <section class="adm-sec" id="sec-jugadores">{admin_nicks_html(_allp)}</section>
 <section class="adm-sec" id="sec-efectos">{admin_addons_html()}</section>
 <section class="adm-sec" id="sec-herramientas"><h2>🧰 Herramientas</h2>
@@ -4420,6 +4614,10 @@ class Handler(BaseHTTPRequestHandler):
                 con.execute("delete from nicks where lower(nick)=?", (f.strip().lower(),))
             load_nicks()
             msg, anchor = f"✅ «{f}» ya no cuenta como otro jugador.", "#nicks"
+        elif a == "robo":
+            msg, anchor = admin_add_steal(form), "#robos"
+        elif a == "robo_quitar" and f:
+            msg, anchor = admin_del_steal(f), "#robos"
         elif a == "renombrar" and f:
             msg, anchor = admin_rename_tour(f, (form.get("nombre") or [""])[0]), "#nombres"
         elif a == "numerar" and f:
