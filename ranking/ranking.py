@@ -65,7 +65,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.50"
+VERSION = "3.51"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -562,7 +562,10 @@ def init_db():
         con.execute("create table if not exists addons_off(code integer primary key)")
         # nombre cambiado a mano desde /admin (el torneo conserva su id, así no se pierde nada)
         con.execute("create table if not exists tour_names(tid text primary key, name text)")
-        # categoría Robo de cartas: por cada match ganado, el ganador se queda con 1 carta del deck del que perdió
+        # cómo se juega cada torneo (lo escribe 4RMAss) y los puestos finales puestos a mano (formato libre)
+        con.execute("create table if not exists tour_rules(tid text primary key, text text)")
+        con.execute("create table if not exists tour_manual_places(tid text primary key, names text)")
+        # modalidad Robo de cartas: por cada match ganado, el ganador se queda con 1 carta del deck del que perdió
         con.execute("""create table if not exists steals(id integer primary key autoincrement, tid text, mkey text,
             ts integer, winner text, loser text, card integer, wchar text, lchar text, unique(tid, mkey))""")
 
@@ -886,13 +889,16 @@ def parse_day(s, end=False):
 
 
 FORMAT_LABELS = {"liga": "Liga", "eliminacion": "Eliminación directa", "grupos": "Fase de grupos",
-                 "grupos+eliminacion": "Fase de grupos y eliminatoria", "champions": "Formato Champions"}
+                 "grupos+eliminacion": "Fase de grupos y eliminatoria", "champions": "Formato Champions",
+                 "libre": "Formato libre"}
 
 
 def norm_format(f):
     f = str(f or "").lower()
     if "champ" in f:
         return "champions"
+    if "libre" in f:
+        return "libre"
     if "grup" in f and "elim" in f:
         return "grupos+eliminacion"
     if "grup" in f:
@@ -1000,8 +1006,56 @@ def admin_names_html(tours):
             f'<details class="tours"><summary>Ver todos los torneos ({len(tours)})</summary>{rows}</details>')
 
 
+def load_tour_texts():
+    """({id: cómo se juega}, {id: [puestos finales puestos a mano]})."""
+    rules, places = {}, {}
+    try:
+        with db_lock, db() as con:
+            rules = {r[0]: r[1] for r in con.execute("select tid, text from tour_rules")}
+            places = {r[0]: json.loads(r[1]) for r in con.execute("select tid, names from tour_manual_places")}
+    except Exception:
+        pass
+    return rules, places
+
+
+def admin_tour_rules(tid, text):
+    text = str(text or "").strip()[:4000]
+    with db_lock, db() as con:
+        if text:
+            con.execute("insert or replace into tour_rules(tid, text) values(?,?)", (tid, text))
+        else:
+            con.execute("delete from tour_rules where tid=?", (tid,))
+    return "✅ Guardé cómo se juega este torneo." if text else "✅ Quité la explicación del torneo."
+
+
+def admin_tour_manual_places(tid, text):
+    t = next((x for x in tournaments_info() if x["id"] == tid), None)
+    if not t:
+        return "⚠ No encontré ese torneo."
+    amap = alias_map()
+    names, bad = [], []
+    for line in str(text or "").splitlines():
+        n = re.sub(r"^\s*\d+\s*(?:[.º°ª)\-]+\s*|\s+)", "", line).strip()  # «1. Crash» o «1.º Crash» -> «Crash»
+        if not n:
+            continue
+        u = next((x for x in t["everyone"] if x.lower() == pname(n, amap).lower()), None)
+        (names if u else bad).append(u or n)
+    if bad:
+        return "⚠ No son participantes de este torneo: " + ", ".join(bad)
+    if len({n.lower() for n in names}) != len(names):
+        return "⚠ Hay un jugador repetido en los puestos."
+    with db_lock, db() as con:
+        if names:
+            con.execute("insert or replace into tour_manual_places(tid, names) values(?,?)",
+                        (tid, json.dumps(names, ensure_ascii=False)))
+        else:
+            con.execute("delete from tour_manual_places where tid=?", (tid,))
+    return (f"✅ Puestos guardados: 1.º {names[0]}" + (f", 2.º {names[1]}" if len(names) > 1 else "")
+            + (f", 3.º {names[2]}" if len(names) > 2 else "") + "…") if names else "✅ Quité los puestos puestos a mano."
+
+
 def load_steals():
-    """{id del torneo: [robos en orden]} de la categoría Robo de cartas."""
+    """{id del torneo: [robos en orden]} de los torneos con la modalidad Robo de cartas."""
     out = {}
     try:
         with db_lock, db() as con:
@@ -1054,13 +1108,13 @@ def tour_matches(t, duels):
 
 
 def robo_rules_text():
-    return ("Robo de cartas: todos empiezan con el deck inicial de su personaje (el del apartado Decks). "
+    return ("Modalidad Robo de cartas: todos empiezan con el deck inicial de su personaje (el del apartado Decks). "
             "Por cada match que gana, el ganador se queda con 1 carta del deck del que perdió y la suma al deck de "
             "su personaje; el que perdió ya no puede usarla en este torneo. Las cartas robadas solo valen en este torneo.")
 
 
 def robo_html(t):
-    """Registro de robos de un torneo de la categoría Robo de cartas (página pública del torneo)."""
+    """Registro de robos de un torneo con la modalidad Robo de cartas (página pública del torneo)."""
     pc = t["pchars"]
     rows = "".join(
         f'<div class="tline">🃏 <b>{html.escape(x["winner"])}</b>{" (" + html.escape(x["wchar"]) + ")" if x["wchar"] else ""} '
@@ -1088,12 +1142,12 @@ def robo_html(t):
 
 
 def admin_robo_html(duels, tours):
-    """Anotar qué carta robó cada ganador (categoría Robo de cartas)."""
+    """Anotar qué carta robó cada ganador (modalidad Robo de cartas)."""
     now = time.time()
     rts = [t for t in sorted(tours, key=lambda t: -t["start"]) if t["robo"] and t["end"] > now - 60 * 86400]
     if not rts:
-        return ('<h2 id="robos">🃏 Robo de cartas</h2><p class="sub">No hay torneos de la categoría Robo de cartas. '
-                'Para crear uno, marca «🃏 Robo de cartas» al crear el torneo.</p>')
+        return ('<h2 id="robos">🃏 Robo de cartas</h2><p class="sub">No hay torneos con la modalidad Robo de cartas. '
+                'Para usarla, marca «Modalidad 🃏 Robo de cartas» al crear el torneo (sirve con cualquier formato).</p>')
     parts = []
     for t in rts:
         done = {x["mkey"]: x for x in t["steals"]}
@@ -1318,6 +1372,7 @@ def tournaments_info():
     ends = load_tour_end()
     renamed = load_tour_names()
     steals = load_steals()
+    rules_db, places_db = load_tour_texts()
     for t in (load_json(TOURN, {}).get("torneos") or []) + load_admin_tours():
         try:
             unit_of = {}   # frozenset(miembros en minúsculas) -> nombre del jugador o del equipo
@@ -1383,12 +1438,15 @@ def tournaments_info():
                 "qualify": max(1, int(t.get("clasifican") or 2)),
                 "ko_start": parse_day(ko) if ko else None,
                 "ko_txt": ko or "",
-                "champion": champion,
+                "champion": champion or next((x for x in units if x.lower() == pname(str(places_db.get(tid, [""])[0]), amap).lower()), "") if places_db.get(tid) else champion,
                 "bonus": float(t.get("bono_campeon") or 0),
                 "format": fmt,
                 "label": label,
                 "category": str(t.get("categoria") or "").strip() or label,
-                "robo": bool(t.get("robo")) or str(t.get("categoria") or "").strip().lower() == "robo de cartas",
+                "robo": bool(t.get("robo")),  # modalidad Robo de cartas (se le puede dar a cualquier torneo)
+                "rules": rules_db.get(tid, str(t.get("reglas") or "")).strip(),
+                "manual_places": [u for u in (next((x for x in units if x.lower() == pname(str(n), amap).lower()), None)
+                                              for n in places_db.get(tid, [])) if u],
                 "steals": steals.get(tid, []),
                 "stolen_by": {k: {x["card"] for x in steals.get(tid, []) if x["winner"].lower() == k}
                               for k in {x["winner"].lower() for x in steals.get(tid, [])}},
@@ -2540,8 +2598,24 @@ def league_table(rows, qualify=0, pchars=None):
     return f"<table>{head}{trs}</table>"
 
 
+def rules_html(t):
+    if not t.get("rules"):
+        return ""
+    txt = "<br>".join(html.escape(x) for x in t["rules"].splitlines())
+    return f'<h2>📜 Cómo se juega</h2><div class="duel rules">{txt}</div>'
+
+
 def tournament_body(t):
-    parts = []
+    parts = [rules_html(t)]
+    if t["format"] == "libre":
+        mp = t.get("manual_places") or []
+        if mp:
+            pl = "".join(f'<div class="tline">{MEDAL.get(i, "🎖️")} <b>{i}.º</b> {avatar(t["pchars"].get(u.lower()))}'
+                         f'{html.escape(u)}</div>' for i, u in enumerate(mp, 1))
+            parts.append(f'<h2>🏁 Puestos finales</h2>{pl}')
+        parts.append(f'<h2>Tabla general</h2><p class="sub">Todos los duelos del torneo: 3 puntos por victoria y 1 por '
+                     f'empate. {"Los puestos finales los pone 4RMAss según las reglas del torneo." if not mp else ""} '
+                     f'{TIE_NOTE}</p>{league_table(t["rows"], 0, t["pchars"])}')
     if t["format"] in ("grupos", "grupos+eliminacion"):
         q = t["qualify"] if t["format"] == "grupos+eliminacion" else 0
         boxes = "".join(f'<div><h3 style="margin:.4em 0">Grupo {html.escape(g)}</h3>{league_table(rows, q, t["pchars"])}</div>'
@@ -2688,6 +2762,11 @@ def tour_podium(t):
     champ = tour_champion(t)
     if not champ:
         return []
+    if t.get("manual_places"):  # puestos puestos a mano por 4RMAss
+        mp = t["manual_places"]
+        out = [["🥇", mp[0], [c for _n, c in champ_chars(t) if c]]]
+        out += [[m, u, place_chars(t, u)] for m, u in zip(("🥈", "🥉"), mp[1:3])]
+        return out
     second = ""
     if t.get("bracket"):
         final = t["bracket"][-1][0]
@@ -2715,6 +2794,12 @@ def tour_places(t):
     pod = tour_podium(t)
     if not pod:
         return []
+    if t.get("manual_places"):
+        out = list(enumerate(t["manual_places"], 1))
+        taken = {u.lower() for _i, u in out}
+        rest = sorted((r for r in t["rows"] if r["total"] and r["name"].lower() not in taken),
+                      key=lambda r: (-r["tpts"], -r["w"], r["turns"], r["name"].lower()))
+        return out + [(len(out) + i, r["name"]) for i, r in enumerate(rest, 1)]
     out = [(i, unit) for i, (_m, unit, _c) in enumerate(pod, 1)]
     taken = {u.lower() for _i, u in out}
     rest = sorted((r for r in t["rows"] if r["total"] and r["name"].lower() not in taken),
@@ -3487,6 +3572,7 @@ function draw(){var h='',v=$('t_vista');
   h+='<p><button type="button" id="t_resort">🎲 Sortear otra vez</button></p>';
   v.innerHTML=h;$('t_resort').onclick=function(){$('t_prev').click()};return}
  if(PV.formato==='liga'){h='<p class="sub">Liga: todos contra todos.</p><p>'+PV.jugadores.map(lab).join(', ')+'</p>'}
+ else if(PV.formato==='libre'){h='<p class="sub">Formato libre: se juega como lo expliques en «Cómo se juega». La página cuenta todos los duelos del torneo en una tabla general y tú pones los puestos finales.</p><p>'+PV.jugadores.map(lab).join(', ')+'</p>'}
  else if(PV.formato==='eliminacion'){var S=PV.orden,n=S.length,ok=n>=2&&!(n&(n-1));
   h='<p class="sub"><b>'+(ok&&RN[n]||'Primera ronda')+'</b> · '+gana()+' pasa a la siguiente ronda.</p>';
   for(var i=0;i<n;i+=2){var a=S[i],b=S[i+1],note=(!a&&!b)?'<div class="muted">Llave vacía: elige un jugador (su rival de antes pasará directo) o '+
@@ -3511,7 +3597,7 @@ function payload(){var P=[];[].forEach.call(tab.rows,function(r,k){if(!k)return;
  if(i[0].value.trim())P.push({jugador:i[0].value.trim(),personaje:i[1].value.trim()})});
  function v(i){return $(i).value.trim()}
  return {nombre:v('t_nombre'),categoria:v('t_cat'),formato:v('t_fmt'),fin:v('t_fin'),al_mejor_de:v('t_bo'),grupos:v('t_ng'),
- clasifican:v('t_cl'),inicio_eliminacion:v('t_ko'),partidos:v('t_pp'),robo:$('t_robo').checked,participantes:P}}
+ clasifican:v('t_cl'),inicio_eliminacion:v('t_ko'),partidos:v('t_pp'),robo:$('t_robo').checked,reglas:$('t_reglas').value,participantes:P}}
 $('t_prev').onclick=function(){var d=payload();if(d.participantes.length<2){st('Hacen falta al menos 2 participantes.');return}
  $('t_vista').innerHTML='<p class="muted">Armando los enfrentamientos…</p>';
  fetch('/admin',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},
@@ -3591,7 +3677,7 @@ function fmt(){var v=$('t_fmt').value;$('t_gr').hidden=v.indexOf('grupos')<0;$('
 $('t_fmt').onchange=function(){fmt();drop()};fmt();$('t_ng').oninput=drop;$('t_pp').oninput=drop;
 $('nt').onsubmit=function(){var d=payload();
  if(d.participantes.length<2){st('Hacen falta al menos 2 participantes.');return false}
- if(PV&&PV.formato===d.formato&&PV.formato!=='liga'){var n=PV.orden.length;
+ if(PV&&PV.formato===d.formato&&PV.formato!=='liga'&&PV.formato!=='libre'){var n=PV.orden.length;
   if(PV.formato==='eliminacion'&&(n<2||(n&(n-1)))){st('Para eliminación directa tiene que haber 1, 2, 4, 8 o 16 llaves.');return false}
   d.orden=PV.orden}
  $('datos').value=JSON.stringify(d);return true};
@@ -3622,10 +3708,13 @@ Con «Ver enfrentamientos» ves quién juega contra quién y puedes cambiarlo a 
 <input type="hidden" name="datos" id="datos">
 <label>Nombre del torneo<input id="t_nombre" required maxlength="60"></label>
 <label>Categoría (apartado del Salón de la Fama)<input id="t_cat" list="l_cat" maxlength="60"></label>
-<label class="chk"><input type="checkbox" id="t_robo"> 🃏 Robo de cartas (por cada match ganado, el ganador se queda con 1 carta del deck del que perdió)</label>
+<label class="chk"><input type="checkbox" id="t_robo"> Modalidad 🃏 Robo de cartas (por cada match ganado, el ganador se queda con 1 carta del deck del que perdió)</label>
 <label>Formato<select id="t_fmt"><option value="eliminacion">Eliminación directa</option><option value="liga">Liga</option>
 <option value="grupos">Fase de grupos</option><option value="grupos+eliminacion">Fase de grupos y eliminatoria</option>
-<option value="champions">Formato Champions (fase liga y eliminatoria)</option></select></label>
+<option value="champions">Formato Champions (fase liga y eliminatoria)</option>
+<option value="libre">Formato libre (lo explicas tú abajo)</option></select></label>
+<label>Cómo se juega (se muestra en la página del torneo; en el formato libre es obligatorio)<textarea id="t_reglas" rows="4"
+placeholder="Ej.: Fase 1: todos contra todos al mejor de 3. Pasan los 4 primeros a una final a 4 donde…"></textarea></label>
 <label>Fin del torneo (empieza al crearlo: cada uno juega cuando pueda)<input type="date" id="t_fin" required></label>
 <label>Al mejor de<select id="t_bo"><option>1</option><option selected>3</option><option>5</option></select></label>
 <div id="t_gr" hidden><label>Cantidad de grupos (vacío = uno cada 4 jugadores)<input type="number" id="t_ng" min="1" max="16"></label>
@@ -3642,6 +3731,20 @@ Con «Ver enfrentamientos» ves quién juega contra quién y puedes cambiarlo a 
 <p><button>✅ Crear torneo</button></p></form>
 {dl("l_pl", players)}{dl("l_ch", chars)}{dl("l_cat", cats)}<script>{js}</script>"""
     mine = [t for t in tours if t["admin"]]
+
+    def rules_form(t):
+        places = ""
+        if t["format"] == "libre":
+            cur = "\n".join(f"{i}. {u}" for i, u in enumerate(t.get("manual_places") or [], 1))
+            places = (f'<details><summary class="muted">🏁 Puestos finales (formato libre)</summary>'
+                      f'<form method="post" action="/admin"><input type="hidden" name="f" value="{html.escape(t["id"])}">'
+                      f'<p class="sub">Uno por línea, del 1.º en adelante (puedes poner solo los primeros). '
+                      f'El 1.º queda como campeón.</p><textarea name="puestos" rows="5" style="width:100%">{html.escape(cur)}</textarea>'
+                      f'<button name="a" value="puestos">Guardar puestos</button></form></details>')
+        return (f'<details><summary class="muted">📜 Cómo se juega</summary><form method="post" action="/admin">'
+                f'<input type="hidden" name="f" value="{html.escape(t["id"])}"><textarea name="reglas" rows="5" '
+                f'style="width:100%">{html.escape(t.get("rules") or "")}</textarea>'
+                f'<button name="a" value="reglas">Guardar explicación</button></form></details>{places}')
 
     def chars_form(t):
         rows_ = "".join(
@@ -3677,7 +3780,7 @@ Con «Ver enfrentamientos» ves quién juega contra quién y puedes cambiarlo a 
                 f'<button name="a" value="tour_add">Agregar al torneo</button></form></details>')
     made = "".join(
         f'<div class="duel"><a href="/torneo{q(id=t["id"])}"><b>{html.escape(t["name"])}</b></a>'
-        f'<div class="muted">{html.escape(tour_summary(t))}</div>{add_form(t)}{chars_form(t)}<form method="post" action="/admin" '
+        f'<div class="muted">{html.escape(tour_summary(t))}</div>{add_form(t)}{chars_form(t)}{rules_form(t)}<form method="post" action="/admin" '
         f'onsubmit="return confirm(\'¿Borrar este torneo?\')"><input type="hidden" name="f" value="{html.escape(t["id"])}">'
         f'<button class="r" name="a" value="borrar_torneo">Borrar torneo</button></form></div>' for t in mine)
     made = f"<h2>Torneos creados aquí</h2>{made}" if made else ""
@@ -3791,7 +3894,7 @@ def arrange_tournament(fmt, people, d, pts):
     """Enfrentamientos por puntos (de más a menos). Devuelve (campos del torneo, error)."""
     ranked = [n for n, _c in sorted(people, key=lambda x: (-pts.get(x[0].lower(), START_PLAYER), x[0].lower()))]
     out = {}
-    if fmt == "liga":
+    if fmt in ("liga", "libre"):
         out["participantes"] = ranked
     elif fmt == "champions":
         out["participantes"] = ranked
@@ -3928,7 +4031,10 @@ def admin_create_tournament(raw):
         return "⚠ El formato Champions necesita al menos 4 participantes."
     pts = tour_points()
     arr, ranked = arrange_tournament(fmt, people, d, pts)
-    if d.get("orden") is not None and fmt != "liga":  # cambiado a mano en la vista previa
+    rules = str(d.get("reglas") or "").strip()[:4000]
+    if fmt == "libre" and not rules:
+        return "⚠ En el formato libre explica en «Cómo se juega» cómo será el torneo."
+    if d.get("orden") is not None and fmt not in ("liga", "libre"):  # cambiado a mano en la vista previa
         man, err = manual_order(fmt, ranked, d.get("orden"), alias_map())
         if err:
             return err
@@ -3942,8 +4048,10 @@ def admin_create_tournament(raw):
     except ValueError:
         bo = 1
     robo = bool(d.get("robo"))
-    t = {"nombre": name, "categoria": str(d.get("categoria") or "").strip()[:60] or ("ROBO DE CARTAS" if robo else ""),
-         "robo": robo, "formato": fmt, "inicio": start,
+    if rules:
+        admin_tour_rules(tid, rules)
+    t = {"nombre": name, "categoria": str(d.get("categoria") or "").strip()[:60], "robo": robo, "formato": fmt,
+         "inicio": start,
          "fin": end, "al_mejor_de": bo if bo in (1, 3, 5) else 1, "personajes": {n: c for n, c in people if c},
          "puntos_al_crear": {n: round(pts.get(n.lower(), START_PLAYER)) for n in ranked}, "_admin": True}
     t.update(arr)
@@ -4614,6 +4722,10 @@ class Handler(BaseHTTPRequestHandler):
                 con.execute("delete from nicks where lower(nick)=?", (f.strip().lower(),))
             load_nicks()
             msg, anchor = f"✅ «{f}» ya no cuenta como otro jugador.", "#nicks"
+        elif a == "reglas" and f:
+            msg, anchor = admin_tour_rules(f, (form.get("reglas") or [""])[0]), "#torneos"
+        elif a == "puestos" and f:
+            msg, anchor = admin_tour_manual_places(f, (form.get("puestos") or [""])[0]), "#torneos"
         elif a == "robo":
             msg, anchor = admin_add_steal(form), "#robos"
         elif a == "robo_quitar" and f:
