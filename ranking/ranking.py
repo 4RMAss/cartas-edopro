@@ -62,7 +62,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.43"
+VERSION = "3.44"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -721,6 +721,8 @@ def load_duels(limit=None):
         d["chars"] = [[CHAR.detect(decks[t][i]) if i < len(decks[t]) else (None, 0)
                        for i in range(len(d["team" + str(t)]))] for t in (0, 1)]
         apply_corrections(d, corr, amap)
+        if d["annulled"] == -1:  # restaurado a mano desde /admin: cuenta normal
+            d["annulled"] = 0
         d["decks"] = decks
         d["nerf"] = [[NERF.check(d["chars"][t][i][0], decks[t][i] if i < len(decks[t]) else [])
                       for i in range(len(d["team" + str(t)]))] for t in (0, 1)]
@@ -762,7 +764,7 @@ def apply_corrections(d, corr, amap):
     """Duelos anulados y personajes puestos a mano en correcciones.json (se actualiza solo desde GitHub)."""
     try:
         for entry in corr.get("anular") or []:
-            if corr_hits(d, entry, amap):
+            if d["annulled"] != -1 and corr_hits(d, entry, amap):
                 d["annulled"] = 1
         for entry in corr.get("personajes") or []:
             if not entry.get("personaje") or not entry.get("jugador") or not corr_hits(d, entry, amap):
@@ -3852,6 +3854,19 @@ def render_admin(params=None):
     signs_html = ("<h2>Inscripciones a torneos</h2>" + "".join(signs)) if signs else ""
     msg = ((params or {}).get("msg") or [""])[0]
     msg_html = (f'<p class="{"errmsg" if msg.startswith("⚠") else "okmsg"}">{html.escape(msg)}</p>' if msg else "")
+    undo = ((params or {}).get("deshacer") or [""])[0]
+    undo_d = next((d for d in all_duels if d["file"] == undo and d["annulled"]), None)
+    if undo_d:  # justo después de anular: para volver atrás si fue el duelo equivocado
+        msg_html += (f'<div class="duel" id="deshacer"><div class="muted">¿Te equivocaste de duelo?</div>{duel_line(undo_d)}'
+                     f'<form method="post" action="/admin"><input type="hidden" name="f" value="{html.escape(undo)}">'
+                     f'<button name="a" value="res">↩ Deshacer: restaurar este duelo</button></form></div>')
+    annulled = [d for d in all_duels if d["annulled"]]
+    ann_html = "".join(
+        f'<div class="duel off">{duel_line(d)}<form method="post" action="/admin"><input type="hidden" name="f" '
+        f'value="{html.escape(d["file"])}"><button name="a" value="res">↩ Restaurar</button></form></div>' for d in annulled)
+    ann_html = (f'<h2 id="anulados">Duelos anulados ({len(annulled)})</h2><p class="sub">Si anulaste uno por error, '
+                f'tócale «Restaurar» y vuelve a contar como antes.</p>'
+                f'<details><summary class="muted">Ver los duelos anulados</summary>{ann_html}</details>') if annulled else ""
     body = f"""<h1>Administrar resultados</h1>{msg_html}
 <p><a class="dl" href="/creador">🎴 Creador de cartas manga</a></p>
 <p><a href="/admin/respaldo">⬇ Descargar copia de seguridad de los resultados</a>
@@ -3859,6 +3874,7 @@ def render_admin(params=None):
 {signs_html}
 {admin_tournaments_html(all_duels, all_tours, _allp)}
 {admin_nicks_html(_allp)}
+{ann_html}
 <h2>Duelos</h2>
 <p class="sub">Los cambios se aplican al momento en el <a href="/">ranking</a>. Los duelos con
 <span class="warn">⚠ Nerfeo</span> usaron cartas nerfeadas para su personaje: puedes anularlos.</p>
@@ -4144,7 +4160,7 @@ class Handler(BaseHTTPRequestHandler):
             "emp": "update duels set corrected=2 where file=?",
             "orig": "update duels set corrected=null where file=?",
             "anu": "update duels set annulled=1 where file=?",
-            "res": "update duels set annulled=0 where file=?",
+            "res": "update duels set annulled=-1 where file=?",
         }.get(a)
         if a == "quitar" and "|" in f:
             tid, key = f.split("|", 1)
@@ -4153,8 +4169,14 @@ class Handler(BaseHTTPRequestHandler):
         elif sql and f:
             with db_lock, db() as con:
                 con.execute(sql, (f,))
+        extra = {}
+        if a == "anu" and f:
+            msg, anchor, extra = "✅ Duelo anulado.", "#deshacer", {"deshacer": f}
+        elif a == "res" and f:
+            msg, anchor = "✅ Duelo restaurado: vuelve a contar como antes.", "#anulados"
         self.send_response(303)
-        self.send_header("Location", "/admin" + ("?" + urllib.parse.urlencode({"msg": msg}) if msg else "") + anchor)
+        q = dict({"msg": msg} if msg else {}, **extra)
+        self.send_header("Location", "/admin" + ("?" + urllib.parse.urlencode(q) if q else "") + anchor)
         self.send_header("Content-Length", "0")
         self.end_headers()
 
