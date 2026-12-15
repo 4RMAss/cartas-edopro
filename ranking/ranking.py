@@ -65,7 +65,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.46"
+VERSION = "3.47"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -1793,7 +1793,7 @@ form.nt label{display:flex;flex-direction:column;gap:3px;margin:7px 0;font-size:
 form.nt input,form.nt select,form.score input{background:#0f1320;color:#e8ecf5;border:1px solid #3c4878;border-radius:7px;padding:7px;font-size:.9rem}
 #t_tab input{width:100%;box-sizing:border-box}#t_tab input.bad{border-color:#ff6b6b;background:#2a1418}#t_tab input.new{border-color:#d9b44a}
 #t_tab td{padding:4px}form.score{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 0;border-top:1px solid #232a42;font-size:.88rem}
-form.score input{width:46px;padding:5px}.okmsg{background:#173a26;border-radius:8px;padding:8px 10px}.tpods{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0 8px}.tpods span{background:#171c2e;border:1px solid #2a3150;border-radius:9px;padding:6px 10px;font-weight:700}.tpods span.muted{background:none;border:0;font-weight:400}.adm-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 4px;position:sticky;top:0;z-index:5;background:#0f1320;padding:6px 0}.adm-tabs a{text-decoration:none;font-size:.88rem;font-weight:600;padding:7px 11px;border-radius:9px;background:#1a2040;border:1px solid #3a4468;color:#e8ecff}.adm-tabs a.on{background:#ffd56b;color:#1b1600;border-color:#ffd56b}.errmsg{background:#4a1f26;border-radius:8px;padding:8px 10px}.match .tbd{color:#7f88a0;font-style:italic}
+form.score input{width:46px;padding:5px}.okmsg{background:#173a26;border-radius:8px;padding:8px 10px}.tline{margin:5px 0;line-height:1.5}.tchar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px}.th3{margin:.8em 0 .3em;font-size:1rem;color:#ffd56b}.tpods{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0 8px}.tpods span{background:#171c2e;border:1px solid #2a3150;border-radius:9px;padding:6px 10px;font-weight:700}.tpods span.muted{background:none;border:0;font-weight:400}.adm-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 4px;position:sticky;top:0;z-index:5;background:#0f1320;padding:6px 0}.adm-tabs a{text-decoration:none;font-size:.88rem;font-weight:600;padding:7px 11px;border-radius:9px;background:#1a2040;border:1px solid #3a4468;color:#e8ecff}.adm-tabs a.on{background:#ffd56b;color:#1b1600;border-color:#ffd56b}.errmsg{background:#4a1f26;border-radius:8px;padding:8px 10px}.match .tbd{color:#7f88a0;font-style:italic}
 .usage{display:flex;align-items:center;gap:8px;margin:4px 0;font-size:.88rem}
 .usage .lbl{width:150px;flex-shrink:0}.usage .b{height:14px;background:#5b4bb0;border-radius:4px}
 .dl{font-size:.78rem;margin-left:6px;white-space:nowrap}
@@ -2448,10 +2448,22 @@ def tour_places(t):
     return out
 
 
-def player_tours(name, all_tours):
-    """Torneos terminados en que jugó «name»: [{puesto, de, torneo, personaje, pareja}] (el más reciente primero)."""
+def player_tours(name, all_tours, duels):
+    """Torneos terminados en que jugó «name» (el más reciente primero):
+    [{puesto, de, torneo, personajes, pareja}]. Los personajes son los que usó en sus duelos de ese torneo."""
     amap = alias_map()
     key = canon(name, amap).lower()
+    used = {}  # id del torneo -> personajes que usó en sus duelos del torneo (en orden)
+    for d in sorted(duels, key=lambda d: d["ts"]):
+        t = d.get("tour")
+        if not t or not valid_duel(d):
+            continue
+        for side in (0, 1):
+            for n, (c, _p) in zip(d["team" + str(side)], d["chars"][side]):
+                if c and canon(n, amap).lower() == key:
+                    lst = used.setdefault(t["id"], [])
+                    if c not in lst:
+                        lst.append(c)
     out = []
     for t in sorted((t for t in all_tours if t["state"] == "Terminado"), key=lambda t: -t["end"]):
         places = tour_places(t)
@@ -2459,36 +2471,59 @@ def player_tours(name, all_tours):
             members = split_team(unit)
             if key not in {canon(m, amap).lower() for m in members}:
                 continue
-            champ = place == 1
-            char = (((t.get("wchars") or {}).get(key) if champ else None) or (t.get("lchars") or {}).get(key)
-                    or (t.get("pchars") or {}).get(unit.lower()))
+            chars = list(used.get(t["id"]) or [])
+            if not chars:
+                c = ((t.get("wchars") or {}).get(key) if place == 1 else None) or (t.get("lchars") or {}).get(key) \
+                    or (t.get("pchars") or {}).get(unit.lower())
+                chars = [c] if c else []
             mates = [m for m in members if canon(m, amap).lower() != key]
-            out.append({"puesto": place, "de": len(places), "torneo": t, "personaje": char, "pareja": mates})
+            out.append({"puesto": place, "de": len(places), "torneo": t, "personajes": chars, "pareja": mates})
             break
     return out
 
 
-def player_tours_html(name, all_tours):
-    rows = player_tours(name, all_tours)
+MEDAL = {1: "🥇", 2: "🥈", 3: "🥉"}
+
+
+def player_tours_html(name, all_tours, duels):
+    rows = player_tours(name, all_tours, duels)
     if not rows:
-        return ('<h2>🏆 Torneos</h2><p class="sub">Todavía no terminó ningún torneo en el que haya jugado.</p>')
+        return '<h2>🏆 Torneos</h2><p class="sub">Todavía no terminó ningún torneo en el que haya jugado.</p>'
     cnt = Counter(r["puesto"] for r in rows)
     medals = (f'<div class="tpods"><span>🥇 1.º × {cnt[1]}</span><span>🥈 2.º × {cnt[2]}</span>'
               f'<span>🥉 3.º × {cnt[3]}</span><span class="muted">de {len(rows)} '
               f'{"torneo jugado" if len(rows) == 1 else "torneos jugados"}</span></div>')
-    best = min(r["puesto"] for r in rows)
-    items = []
-    for r in (x for x in rows if x["puesto"] == best):
+
+    def line(r, show_char=True):
         t = r["torneo"]
-        medal = {1: "🥇 ", 2: "🥈 ", 3: "🥉 "}.get(best, "")
-        who = (f' con {avatar(r["personaje"])}<b>{html.escape(r["personaje"])}</b>' if r["personaje"]
-               else " (personaje no reconocido)")
+        who = ""
+        if show_char:
+            who = (" con " + ", ".join(f'{avatar(c)}<b>{html.escape(c)}</b>' for c in r["personajes"])
+                   if r["personajes"] else " (personaje no reconocido)")
         mate = f' · en pareja con {html.escape(" y ".join(r["pareja"]))}' if r["pareja"] else ""
-        items.append(f'<div class="duel">{medal}<b>{best}.º de {r["de"]}</b> en '
-                     f'<a href="/torneo{q(id=t["id"])}">{html.escape(t["name"])}</a>{who}{mate}'
-                     f'<div class="muted">{html.escape(t["label"])} · {html.escape(t["end_txt"])}</div></div>')
-    return (f'<h2>🏆 Torneos</h2><p class="sub">Sus puestos en los torneos terminados del server (de siempre).</p>'
-            f'{medals}<h3 style="margin:.6em 0 .3em">Su mejor participación</h3>{"".join(items)}')
+        return (f'<div class="tline">{MEDAL.get(r["puesto"], "🎖️")} <b>{r["puesto"]}.º de {r["de"]}</b> en '
+                f'<a href="/torneo{q(id=t["id"])}">{html.escape(t["name"])}</a>{who}{mate}'
+                f'<span class="muted"> · {html.escape(t["end_txt"])}</span></div>')
+
+    best = min(r["puesto"] for r in rows)
+    best_html = "".join(line(r) for r in rows if r["puesto"] == best)
+    # por personaje: cada torneo en que lo usó y su puesto
+    by_char = {}
+    for r in rows:
+        for c in r["personajes"] or ["Personaje no reconocido"]:
+            by_char.setdefault(c, []).append(r)
+    cards = []
+    for c, lst in sorted(by_char.items(), key=lambda kv: (min(r["puesto"] for r in kv[1]), -len(kv[1]), kv[0].lower())):
+        b = min(r["puesto"] for r in lst)
+        lst = sorted(lst, key=lambda r: (r["puesto"], -r["torneo"]["end"]))
+        cards.append(f'<div class="duel"><div class="tchar">{avatar(c) if c != "Personaje no reconocido" else ""}'
+                     f'<b>{html.escape(c)}</b><span class="muted"> · {len(lst)} torneo{"s" if len(lst) != 1 else ""} · '
+                     f'mejor puesto: {MEDAL.get(b, "")} {b}.º</span></div>'
+                     + "".join(line(r, False) for r in lst) + "</div>")
+    return (f'<h2>🏆 Torneos</h2><p class="sub">Sus puestos en los torneos terminados del server, de siempre '
+            f'(no depende de la temporada elegida arriba).</p>{medals}'
+            f'<h3 class="th3">Su mejor participación</h3>{best_html}'
+            f'<h3 class="th3">Con cada personaje</h3>{"".join(cards)}')
 
 
 def place_chars(t, unit):
@@ -3120,18 +3155,25 @@ def render_player(params):
     rrow = "".join(f'<tr><td class="n">{player_link(n, key)}</td><td>{w}</td><td>{l}</td><td>{e}</td></tr>'
                    for n, w, l, e in rivals) or '<tr><td colspan="4" class="muted">—</td></tr>'
     dlist = "".join(f'<div class="duel">{duel_line(d, key)}</div>' for d in sorted(mine, key=lambda d: -d["ts"]))
+    secs = [("p-resumen", "📊 Resumen"), ("p-torneos", "🏆 Torneos"), ("p-personajes", "🎭 Personajes"),
+            ("p-rivales", "⚔️ Rivales"), ("p-duelos", f"📜 Duelos ({len(mine)})")]
+    nav = '<nav class="adm-tabs">' + "".join(f'<a href="#{i}">{html.escape(t_)}</a>' for i, t_ in secs) + "</nav>"
+    badges = (('<div class="badges">' + "".join(f'<div class="badge">{x[1]} {html.escape(x[2])}<small>{html.escape(x[3])}</small></div>'
+                                                for x in ach) + '</div>') if ach else '<p class="sub">Todavía ninguno.</p>')
     body = f"""{back}<h1>{html.escape(s["name"])}</h1>
 <p class="sub">{html.escape(period_label(key))} · Puesto {s["pos"]} de {len(players)} · <b>{s["points"]} puntos</b> ·
 {s["w"]} V, {s["l"]} D, {s["d"]} E ({s["pct"]}%) · Forma: {form_html(s)}</p>
 {tabs}
-{player_tours_html(name, all_tours)}
-<h2>Logros</h2>{('<div class="badges">' + "".join(f'<div class="badge">{x[1]} {html.escape(x[2])}<small>{html.escape(x[3])}</small></div>' for x in ach) + '</div>') if ach else '<p class="sub">Todavía ninguno.</p>'}
-<h2>Puntos después de cada duelo</h2>{chart_svg(s["history"])}
-<h2>Personajes que usa</h2>
-<table><tr><th>Personaje</th><th>Duelos</th><th>V</th><th>D</th><th>E</th><th>%</th></tr>{crow}</table>
-<h2>Contra cada rival (de siempre)</h2>
-<table><tr><th>Rival</th><th>V</th><th>D</th><th>E</th></tr>{rrow}</table>
-<h2>Sus duelos</h2>{dlist}
+{nav}
+<section class="adm-sec" id="p-resumen"><h2>Logros</h2>{badges}
+<h2>Puntos después de cada duelo</h2>{chart_svg(s["history"])}</section>
+<section class="adm-sec" id="p-torneos">{player_tours_html(name, all_tours, duels)}</section>
+<section class="adm-sec" id="p-personajes"><h2>Personajes que usa</h2>
+<table><tr><th>Personaje</th><th>Duelos</th><th>V</th><th>D</th><th>E</th><th>%</th></tr>{crow}</table></section>
+<section class="adm-sec" id="p-rivales"><h2>Contra cada rival (de siempre)</h2>
+<table><tr><th>Rival</th><th>V</th><th>D</th><th>E</th></tr>{rrow}</table></section>
+<section class="adm-sec" id="p-duelos"><h2>Sus duelos</h2>{dlist}</section>
+{ADMIN_TABS_JS.replace("__KEY__", "jugtab")}
 <footer>v{VERSION}</footer>"""
     return page(body, s["name"] + " · " + TITLE)
 
@@ -3930,12 +3972,12 @@ def admin_addons_html():
 ADMIN_TABS_JS = """<script>(function(){var secs=[].slice.call(document.querySelectorAll('.adm-sec')),
 tabs=[].slice.call(document.querySelectorAll('.adm-tabs a'));if(!secs.length)return;
 function show(id){secs.forEach(function(s){s.hidden=s.id!==id});tabs.forEach(function(a){a.classList.toggle('on',a.getAttribute('href')==='#'+id)});
-try{sessionStorage.setItem('admtab',id)}catch(e){}}
+try{sessionStorage.setItem('__KEY__',id)}catch(e){}}
 function pick(){var h=location.hash.slice(1),el=h&&document.getElementById(h),s=el&&(el.classList.contains('adm-sec')?el:el.closest('.adm-sec'));
 if(s){show(s.id);if(el!==s)setTimeout(function(){el.scrollIntoView()},0);return true}return false}
 tabs.forEach(function(a){a.onclick=function(ev){ev.preventDefault();var id=a.getAttribute('href').slice(1);show(id);history.replaceState(null,'','#'+id);window.scrollTo(0,0)}});
 window.addEventListener('hashchange',pick);
-if(!pick()){var last=null;try{last=sessionStorage.getItem('admtab')}catch(e){}show(last&&document.getElementById(last)?last:secs[0].id)}})()</script>"""
+if(!pick()){var last=null;try{last=sessionStorage.getItem('__KEY__')}catch(e){}show(last&&document.getElementById(last)?last:secs[0].id)}})()</script>"""
 
 
 def render_admin(params=None):
@@ -4020,7 +4062,7 @@ en la pestaña «↩ Anulados», desde donde los puedes restaurar.</p>
 <p><a class="dl" href="/creador">🎴 Creador de cartas manga</a></p>
 <p><a href="/admin/respaldo">⬇ Descargar copia de seguridad de los resultados</a>
 <span class="muted">(guárdala en tu PC o en Drive; si algún día se pierde el servidor, con ella se recupera todo)</span></p></section>
-{ADMIN_TABS_JS}"""
+{ADMIN_TABS_JS.replace("__KEY__", "admtab")}"""
     return page(body, "Administrar · " + TITLE)
 
 
