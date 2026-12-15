@@ -1,0 +1,17 @@
+{
+ "_ayuda": "Efectos que solo existen en el server (complementos script/complementos/cXXXX_4rmass.lua). Desde /admin → «Efectos del server» se pueden desactivar y volver a activar.",
+ "complementos": [
+  {
+   "id": 100000193,
+   "carta": "Sun Scale",
+   "personaje": "Charlie McCay",
+   "efecto": "Mientras tengas Sun Scale en el Deck o en el campo y un «Number 7» en el Extra Deck o en el campo, todos tus dados salen 6 (los del rival salen al azar)."
+  },
+  {
+   "id": 511000191,
+   "carta": "Card from a Different Dimension",
+   "personaje": "",
+   "efecto": "Si Different Dimension Capsule la destierra boca abajo, igual se activa: en tu siguiente Standby Phase vuelve a tu mano y ambos jugadores roban 2 cartas."
+  }
+ ]
+}

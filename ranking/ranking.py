@@ -57,12 +57,15 @@ ARTE = os.path.join(DATA_DIR, "personajes_arte.json")  # imágenes grandes para 
 CORR = os.path.join(DATA_DIR, "correcciones.json")  # duelos anulados y personajes puestos a mano por 4RMAss
 DECKS = os.path.join(DATA_DIR, "decks.json")  # decks de los personajes (apartado Decks de personajes)
 ERRORS = os.path.join(DATA_DIR, "errores.json")  # errores de los jugadores y su solución
+COMPL = os.path.join(DATA_DIR, "complementos.json")  # efectos que solo existen en el server (complementos)
+# los complementos apagados desde /admin: el motor del server lee este archivo (carpeta compartida con Multirole)
+COMPL_OFF = os.path.join(REPLAYS, "complementos_apagados.txt")
 # las demás direcciones salen de la de personajes.json (misma carpeta "ranking" del repositorio)
 URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes.json") else ""
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.44"
+VERSION = "3.45"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -314,7 +317,8 @@ def updater():
             files += [(URL_BASE + "tiers.json", TIERS), (URL_BASE + "torneos.json", TOURN),
                       (URL_BASE + "nerfeos.json", NERFS), (URL_BASE + "salon_fama.json", SALON),
                       (URL_BASE + "jugadores.json", ALIASES), (URL_BASE + "correcciones.json", CORR),
-                      (URL_BASE + "decks.json", DECKS), (URL_BASE + "errores.json", ERRORS)]
+                      (URL_BASE + "decks.json", DECKS), (URL_BASE + "errores.json", ERRORS),
+                      (URL_BASE + "complementos.json", COMPL)]
         if URL_BASE:
             try:  # la lista de nombres de cartas es grande: se baja como mucho una vez al día
                 if not os.path.exists(CARDS) or time.time() - os.path.getmtime(CARDS) > 86400:
@@ -537,6 +541,7 @@ def init_db():
         con.execute("create table if not exists nicks(nick text primary key, main text)")
         # con qué nombre se ve cada jugador (uno de sus nicks); clave: su nombre principal en minúsculas
         con.execute("create table if not exists shown(main text primary key, name text)")
+        con.execute("create table if not exists addons_off(code integer primary key)")
 
 
 def scan_once():
@@ -1788,7 +1793,7 @@ form.nt label{display:flex;flex-direction:column;gap:3px;margin:7px 0;font-size:
 form.nt input,form.nt select,form.score input{background:#0f1320;color:#e8ecf5;border:1px solid #3c4878;border-radius:7px;padding:7px;font-size:.9rem}
 #t_tab input{width:100%;box-sizing:border-box}#t_tab input.bad{border-color:#ff6b6b;background:#2a1418}#t_tab input.new{border-color:#d9b44a}
 #t_tab td{padding:4px}form.score{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 0;border-top:1px solid #232a42;font-size:.88rem}
-form.score input{width:46px;padding:5px}.okmsg{background:#173a26;border-radius:8px;padding:8px 10px}.errmsg{background:#4a1f26;border-radius:8px;padding:8px 10px}.match .tbd{color:#7f88a0;font-style:italic}
+form.score input{width:46px;padding:5px}.okmsg{background:#173a26;border-radius:8px;padding:8px 10px}.adm-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 4px;position:sticky;top:0;z-index:5;background:#0f1320;padding:6px 0}.adm-tabs a{text-decoration:none;font-size:.88rem;font-weight:600;padding:7px 11px;border-radius:9px;background:#1a2040;border:1px solid #3a4468;color:#e8ecff}.adm-tabs a.on{background:#ffd56b;color:#1b1600;border-color:#ffd56b}.errmsg{background:#4a1f26;border-radius:8px;padding:8px 10px}.match .tbd{color:#7f88a0;font-style:italic}
 .usage{display:flex;align-items:center;gap:8px;margin:4px 0;font-size:.88rem}
 .usage .lbl{width:150px;flex-shrink:0}.usage .b{height:14px;background:#5b4bb0;border-radius:4px}
 .dl{font-size:.78rem;margin-left:6px;white-space:nowrap}
@@ -3806,6 +3811,75 @@ def admin_add_nick(main, nick):
     return f"✅ Listo: «{nick}» cuenta como {main}."
 
 
+def addons_off():
+    with db_lock, db() as con:
+        return {r[0] for r in con.execute("select code from addons_off")}
+
+
+def write_addons_off():
+    """Deja anotados los complementos apagados para el motor del server (un número de carta por línea)."""
+    try:
+        if os.path.isdir(REPLAYS):
+            data = "".join(f"{c}\n" for c in sorted(addons_off())).encode()
+            save_if_changed(COMPL_OFF, data)
+    except Exception as exc:
+        print("No se pudo guardar complementos_apagados.txt:", exc, flush=True)
+
+
+def admin_addon(code, on):
+    try:
+        code = int(code)
+    except (TypeError, ValueError):
+        return "⚠ No se encontró ese efecto."
+    entry = next((e for e in load_json(COMPL, {}).get("complementos") or [] if int(e.get("id", 0)) == code), None)
+    name = entry.get("carta", str(code)) if entry else str(code)
+    with db_lock, db() as con:
+        if on:
+            con.execute("delete from addons_off where code=?", (code,))
+        else:
+            con.execute("insert or replace into addons_off(code) values(?)", (code,))
+    write_addons_off()
+    return (f"✅ El efecto del server de «{name}» está {'activado' if on else 'desactivado'}. "
+            "Se aplica en las salas que se creen desde ahora.")
+
+
+def admin_addons_html():
+    items = load_json(COMPL, {}).get("complementos") or []
+    if not items:
+        return '<h2 id="efectos">✨ Efectos solo del server</h2><p class="sub">Todavía no hay efectos propios del server.</p>'
+    off = addons_off()
+    rows = []
+    for e in items:
+        try:
+            code = int(e.get("id"))
+        except (TypeError, ValueError):
+            continue
+        is_off = code in off
+        who = f' · {html.escape(e["personaje"])}' if e.get("personaje") else ""
+        rows.append(
+            f'<div class="duel"><b>{html.escape(e.get("carta", str(code)))}</b>'
+            f'<span class="muted"> · {code}{who} · {"⛔ Desactivado" if is_off else "✅ Activo"}</span>'
+            f'<div class="muted">{html.escape(e.get("efecto", ""))}</div>'
+            f'<form method="post" action="/admin"><input type="hidden" name="f" value="{code}">'
+            + (f'<button name="a" value="compl_on">Activar</button>' if is_off else
+               f'<button class="r" name="a" value="compl_off">Desactivar</button>')
+            + "</form></div>")
+    return ('<h2 id="efectos">✨ Efectos solo del server</h2><p class="sub">Efectos que solo existen en tu server (no cambian '
+            'el texto de la carta ni el EDOPro de los jugadores). Si desactivas uno, la carta funciona normal en las '
+            'salas que se creen desde ese momento; puedes volver a activarlo cuando quieras.</p>' + "".join(rows))
+
+
+ADMIN_TABS_JS = """<script>(function(){var secs=[].slice.call(document.querySelectorAll('.adm-sec')),
+tabs=[].slice.call(document.querySelectorAll('.adm-tabs a'));if(!secs.length)return;
+function show(id){secs.forEach(function(s){s.hidden=s.id!==id});tabs.forEach(function(a){a.classList.toggle('on',a.getAttribute('href')==='#'+id)});
+try{sessionStorage.setItem('admtab',id)}catch(e){}}
+function pick(){var h=location.hash.slice(1),el=h&&document.getElementById(h),s=el&&(el.classList.contains('adm-sec')?el:el.closest('.adm-sec'));
+if(s){show(s.id);if(el!==s)setTimeout(function(){el.scrollIntoView()},0);return true}return false}
+tabs.forEach(function(a){a.onclick=function(ev){ev.preventDefault();var id=a.getAttribute('href').slice(1);show(id);history.replaceState(null,'','#'+id);window.scrollTo(0,0)}});
+window.addEventListener('hashchange',pick);
+if(!pick()){var last=null;try{last=sessionStorage.getItem('admtab')}catch(e){}show(last&&document.getElementById(last)?last:secs[0].id)}})()</script>"""
+
+
 def render_admin(params=None):
     items = []
     all_duels = load_duels()
@@ -3862,23 +3936,33 @@ def render_admin(params=None):
                      f'<button name="a" value="res">↩ Deshacer: restaurar este duelo</button></form></div>')
     annulled = [d for d in all_duels if d["annulled"]]
     ann_html = "".join(
-        f'<div class="duel off">{duel_line(d)}<form method="post" action="/admin"><input type="hidden" name="f" '
+        f'<div class="duel"><div class="muted">ANULADO</div>{duel_line(d)}<form method="post" action="/admin"><input type="hidden" name="f" '
         f'value="{html.escape(d["file"])}"><button name="a" value="res">↩ Restaurar</button></form></div>' for d in annulled)
     ann_html = (f'<h2 id="anulados">Duelos anulados ({len(annulled)})</h2><p class="sub">Si anulaste uno por error, '
                 f'tócale «Restaurar» y vuelve a contar como antes.</p>'
                 f'<details><summary class="muted">Ver los duelos anulados</summary>{ann_html}</details>') if annulled else ""
+    n_ann = len(annulled)
+    tabs = [("sec-duelos", "🎮 Duelos"), ("sec-anulados", f"↩ Anulados ({n_ann})"), ("sec-torneos", "🏆 Torneos"),
+            ("sec-jugadores", "👥 Jugadores"), ("sec-efectos", "✨ Efectos del server"), ("sec-herramientas", "🧰 Herramientas")]
+    nav = '<nav class="adm-tabs">' + "".join(f'<a href="#{i}">{html.escape(t)}</a>' for i, t in tabs) + "</nav>"
+    ann_sec = ann_html.replace('<details><summary class="muted">Ver los duelos anulados</summary>', "").replace("</details>", "") \
+        if annulled else '<h2 id="anulados">Duelos anulados</h2><p class="sub">No hay duelos anulados.</p>'
     body = f"""<h1>Administrar resultados</h1>{msg_html}
+{nav}
+<section class="adm-sec" id="sec-duelos"><h2>Duelos</h2>
+<p class="sub">Los 150 más recientes. Los cambios se aplican al momento en el <a href="/">ranking</a>. Los duelos con
+<span class="warn">⚠ Nerfeo</span> usaron cartas nerfeadas para su personaje: puedes anularlos. Los que anules quedan
+en la pestaña «↩ Anulados», desde donde los puedes restaurar.</p>
+{''.join(items) or '<p class="sub">Todavía no hay duelos registrados.</p>'}</section>
+<section class="adm-sec" id="sec-anulados">{ann_sec}</section>
+<section class="adm-sec" id="sec-torneos">{signs_html}{admin_tournaments_html(all_duels, all_tours, _allp)}</section>
+<section class="adm-sec" id="sec-jugadores">{admin_nicks_html(_allp)}</section>
+<section class="adm-sec" id="sec-efectos">{admin_addons_html()}</section>
+<section class="adm-sec" id="sec-herramientas"><h2>🧰 Herramientas</h2>
 <p><a class="dl" href="/creador">🎴 Creador de cartas manga</a></p>
 <p><a href="/admin/respaldo">⬇ Descargar copia de seguridad de los resultados</a>
-<span class="muted">(guárdala en tu PC o en Drive; si algún día se pierde el servidor, con ella se recupera todo)</span></p>
-{signs_html}
-{admin_tournaments_html(all_duels, all_tours, _allp)}
-{admin_nicks_html(_allp)}
-{ann_html}
-<h2>Duelos</h2>
-<p class="sub">Los cambios se aplican al momento en el <a href="/">ranking</a>. Los duelos con
-<span class="warn">⚠ Nerfeo</span> usaron cartas nerfeadas para su personaje: puedes anularlos.</p>
-{''.join(items) or '<p class="sub">Todavía no hay duelos registrados.</p>'}"""
+<span class="muted">(guárdala en tu PC o en Drive; si algún día se pierde el servidor, con ella se recupera todo)</span></p></section>
+{ADMIN_TABS_JS}"""
     return page(body, "Administrar · " + TITLE)
 
 
@@ -4145,6 +4229,8 @@ class Handler(BaseHTTPRequestHandler):
                 con.execute("delete from nicks where lower(nick)=?", (f.strip().lower(),))
             load_nicks()
             msg, anchor = f"✅ «{f}» ya no cuenta como otro jugador.", "#nicks"
+        elif a in ("compl_on", "compl_off") and f:
+            msg, anchor = admin_addon(f, a == "compl_on"), "#efectos"
         elif a == "torneo_duelo" and f:
             tid = (form.get("tid") or ["auto"])[0]
             with db_lock, db() as con:
@@ -4196,6 +4282,7 @@ def restore_previous(exc):
 def main():
     try:
         init_db()
+        write_addons_off()
         load_nicks()
         CHAR.load()
         NERF.load()

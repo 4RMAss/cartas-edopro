@@ -1,14 +1,46 @@
 diff --git a/interpreter.cpp b/interpreter.cpp
-index a172686..c4a3483 100644
+index a172686..c416f4f 100644
 --- a/interpreter.cpp
 +++ b/interpreter.cpp
-@@ -285,6 +285,10 @@ bool interpreter::load_card_script(uint32_t code) {
+@@ -12,6 +12,8 @@
+ #include "effect.h"
+ #include "field.h"
+ #include "interpreter.h"
++#include <cstdio>
++#include <cstdlib>
+ #include "lua_obj.h"
+ #include "group.h"
+ #include "scriptlib.h"
+@@ -231,6 +233,22 @@ bool interpreter::load_script(const char* buffer, int len, const char* script_na
+ 	--no_action;
+ 	return true;
+ }
++//4RMAss: los complementos que se apagan desde /admin del ranking quedan anotados (un número de carta por línea)
++//en un archivo de la carpeta de repeticiones, que el servidor comparte con el ranking.
++static bool complemento_apagado_4rmass(uint32_t code) {
++	const char* path = std::getenv("COMPLEMENTOS_APAGADOS_4RMASS");
++	if(!path)
++		path = "/multirole/replays/complementos_apagados.txt";
++	FILE* f = std::fopen(path, "r");
++	if(!f)
++		return false;
++	unsigned long n = 0;
++	bool off = false;
++	while(!off && std::fscanf(f, "%lu", &n) == 1)
++		off = (n == code);
++	std::fclose(f);
++	return off;
++}
+ //Load a card script (if not already loaded) and push the corresponding cXXXXXX table on the stack, +1 -0
+ bool interpreter::load_card_script(uint32_t code) {
+ 	char code_buf[32];
+@@ -285,6 +303,10 @@ bool interpreter::load_card_script(uint32_t code) {
  		lua_setglobal(current_state, "self_table");	//-1
  	}
  	const auto res = pduel->read_script(format_to(code_buf, "c%u.lua", code));
 +	//4RMAss: complemento solo del servidor. Si existe "cXXXX_4rmass.lua", se carga encima del script de la
 +	//carta (con el mismo self_table), para sumarle efectos sin tocar el script oficial ni el EDOPro de los jugadores.
-+	if(res)
++	if(res && !complemento_apagado_4rmass(code))
 +		pduel->read_script(format_to(code_buf, "c%u_4rmass.lua", code));
  	{
  		//self_table=nil
