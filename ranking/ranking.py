@@ -62,7 +62,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.42"
+VERSION = "3.43"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -855,11 +855,13 @@ def parse_day(s, end=False):
 
 
 FORMAT_LABELS = {"liga": "Liga", "eliminacion": "Eliminación directa", "grupos": "Fase de grupos",
-                 "grupos+eliminacion": "Fase de grupos y eliminatoria"}
+                 "grupos+eliminacion": "Fase de grupos y eliminatoria", "champions": "Formato Champions"}
 
 
 def norm_format(f):
     f = str(f or "").lower()
+    if "champ" in f:
+        return "champions"
     if "grup" in f and "elim" in f:
         return "grupos+eliminacion"
     if "grup" in f:
@@ -1072,6 +1074,12 @@ def tournaments_info():
                 seeds = [u for u in (unit(p) for p in signups) if u]
             units = [u for u in seeds if u != BYE] + [u for members in groups.values() for u in members
                                                       if u not in seeds]
+            fixtures = []  # formato Champions: cruces sorteados de la fase liga
+            for pair in t.get("cruces") or []:
+                if isinstance(pair, (list, tuple)) and len(pair) == 2:
+                    a_, b_ = unit(pair[0]), unit(pair[1])
+                    if a_ and b_ and a_.lower() != b_.lower():
+                        fixtures.append((a_, b_))
             fmt = norm_format(t.get("formato"))
             ko = t.get("inicio_eliminacion")
             name = str(t.get("nombre") or "Torneo")
@@ -1099,6 +1107,9 @@ def tournaments_info():
                 "teams": any(len(m) > 1 for m in members_of.values()),
                 "players": {m.lower() for ms in members_of.values() for m in ms},
                 "groups": groups,
+                "fixtures": fixtures,
+                "pots": [[pname(str(x), amap) for x in pot] for pot in t.get("bombos") or []],
+                "per_player": int(t.get("partidos_por_jugador") or 0),
                 "qualify": max(1, int(t.get("clasifican") or 2)),
                 "ko_start": parse_day(ko) if ko else None,
                 "ko_txt": ko or "",
@@ -1219,6 +1230,9 @@ def stats(duels, start=None, end=None):
         for g, members in t["groups"].items():
             for p in members:
                 row(t["gtables"][g], p.lower(), p)
+        t["fix"] = {frozenset((a_.lower(), b_.lower())): {"a": a_, "b": b_, "wa": 0, "wb": 0, "d": 0, "res": None}
+                    for a_, b_ in t.get("fixtures") or []}
+        t["lturns"] = Counter()
     for ts, kind, d in events:
         if kind == 1:  # bono al campeón al terminar el torneo
             if ts <= time.time():
@@ -1300,7 +1314,27 @@ def stats(duels, start=None, end=None):
                         gr["spell"][u] += 1
                         gr[r_] += 1
                         gr["turns"] += dturns
-            elif t["format"] in ("eliminacion", "grupos+eliminacion"):
+            elif t["format"] == "champions" and (t["ko_start"] is None or d["ts"] < t["ko_start"]):
+                # fase liga: solo cuentan los cruces sorteados, y cada cruce hasta que tiene resultado
+                fx = t["fix"].get(frozenset((units[0].lower(), units[1].lower())))
+                if fx is not None and fx["res"] is None:
+                    d["phase"] = "Fase liga"
+                    if d["final"] == 2:
+                        fx["d"] += 1
+                    elif units[d["final"]].lower() == fx["a"].lower():
+                        fx["wa"] += 1
+                    else:
+                        fx["wb"] += 1
+                    for u in units:
+                        t["lturns"][u.lower()] += dturns
+                    need = t["bo"] // 2 + 1
+                    if fx["wa"] >= need:
+                        fx["res"] = "a"
+                    elif fx["wb"] >= need:
+                        fx["res"] = "b"
+                    elif t["bo"] == 1 and fx["d"]:
+                        fx["res"] = "d"
+            elif t["format"] in ("eliminacion", "grupos+eliminacion", "champions"):
                 d["phase"] = "Eliminatoria"
                 if d["final"] in (0, 1):
                     w_, l_ = (units[0], units[1]) if d["final"] == 0 else (units[1], units[0])
@@ -1347,6 +1381,9 @@ def stats(duels, start=None, end=None):
             seeds = list(t["seeds"])
         elif t["format"] == "grupos+eliminacion":
             seeds = ko_seeds(t, now)
+        elif t["format"] == "champions":
+            t["league_rows"] = champions_table(t)
+            seeds = champions_seeds(t, now)
         if seeds is not None:
             t["bracket"], champ = bracket(t, seeds)
             if champ and not t["champion"]:
@@ -1356,6 +1393,180 @@ def stats(duels, start=None, end=None):
 
 
 BYE = ""  # lugar vacío en las llaves (pasa directo el otro)
+
+
+# ---------------------------------------------------------------- formato Champions (como la Champions League)
+def champions_sizes(n):
+    """Tamaño del cuadro de la eliminatoria (sin contar el play-off) para n jugadores, con las mismas
+    proporciones que la Champions (36 equipos: 8 directo a octavos, del 9.º al 24.º al play-off)."""
+    k = 2
+    while 1.5 * (k * 2) <= n:
+        k *= 2
+    return k
+
+
+ROUND_OF = {2: "la final", 4: "las semifinales", 8: "los cuartos de final", 16: "los octavos de final",
+            32: "los dieciseisavos de final"}
+
+
+def champions_text(n, per_player, pots):
+    k = champions_sizes(n)
+    d = k // 2
+    last = d + k
+    txt = (f"Fase liga: cada jugador juega {per_player} partido{'s' if per_player != 1 else ''} contra rivales sorteados"
+           + (f" ({per_player // len(pots)} de cada uno de los {len(pots)} bombos, armados por puntos)" if len(pots) > 1 else "")
+           + ". Victoria 3 puntos, empate 1. "
+           + (f"El 1.º pasa directo a {ROUND_OF.get(k, 'la siguiente ronda')}" if d == 1 else
+              f"El 1.º y el 2.º pasan directo a {ROUND_OF.get(k, 'la siguiente ronda')}" if d == 2 else
+              f"Del 1.º al {d}.º pasan directo a {ROUND_OF.get(k, 'la siguiente ronda')}")
+           + f"; del {d + 1}.º al {last}.º juegan el play-off (el {d + 1}.º contra el {last}.º, el {d + 2}.º contra el "
+           + f"{last - 1}.º…) y los ganadores se cruzan con los de arriba")
+    txt += f"; del {last + 1}.º en adelante quedan eliminados." if n > last else "."
+    return txt
+
+
+def champions_table(t):
+    """Tabla de la fase liga: puntos por cruce (3 / 1 / 0); desempate: diferencia de duelos, duelos ganados
+    y, si siguen iguales, el que menos turnos acumuló."""
+    rows = {u.lower(): {"name": u, "pts": 0, "pj": 0, "g": 0, "e": 0, "p": 0, "dw": 0, "dl": 0, "turns": 0,
+                        "rivals": []} for u in t["everyone"]}
+    for fx in t["fix"].values():
+        a, b = rows.get(fx["a"].lower()), rows.get(fx["b"].lower())
+        if not a or not b:
+            continue
+        a["dw"] += fx["wa"]; a["dl"] += fx["wb"]
+        b["dw"] += fx["wb"]; b["dl"] += fx["wa"]
+        res = fx["res"]
+        a["rivals"].append((fx["b"], {"a": "w", "b": "l", "d": "d"}.get(res, ""), fx["wa"], fx["wb"]))
+        b["rivals"].append((fx["a"], {"a": "l", "b": "w", "d": "d"}.get(res, ""), fx["wb"], fx["wa"]))
+        if res is None:
+            continue
+        a["pj"] += 1
+        b["pj"] += 1
+        if res == "d":
+            a["e"] += 1; b["e"] += 1; a["pts"] += 1; b["pts"] += 1
+        else:
+            w, l_ = (a, b) if res == "a" else (b, a)
+            w["g"] += 1; w["pts"] += 3; l_["p"] += 1
+    for k_, r in rows.items():
+        r["turns"] = t["lturns"][k_]
+    return sorted(rows.values(), key=lambda r: (-r["pts"], -(r["dw"] - r["dl"]), -r["dw"], r["turns"], r["name"].lower()))
+
+
+def champions_seeds(t, now):
+    """Primera ronda de la eliminatoria: los de arriba pasan directo (lugar vacío) y el play-off se arma como en
+    la Champions: para cada uno de arriba (s), juegan el (2D+1-s).º contra el (2D+s).º y el ganador lo enfrenta."""
+    k = champions_sizes(len(t["everyone"]))
+    d = k // 2
+    started = t["ko_start"] is not None and now >= t["ko_start"]
+    order = [r["name"] for r in t.get("league_rows") or []]
+
+    def pos(i):
+        if not started:
+            return None
+        return order[i - 1] if i <= len(order) else BYE
+
+    seq = [1]
+    while len(seq) < d:
+        m = len(seq) * 2
+        seq = [x for s_ in seq for x in (s_, m + 1 - s_)]
+    out = []
+    for s_ in seq:
+        out += [pos(s_), BYE, pos(2 * d + 1 - s_), pos(2 * d + s_)]
+    return out
+
+
+def regular_pairs(nodes, k, rng):
+    """Cruces al azar en que cada uno de nodes juega k partidos, sin repetir rival (None si no se puede)."""
+    m = len(nodes)
+    if k == 0:
+        return []
+    if k > m - 1 or (m * k) % 2:
+        return None
+    edges = {frozenset((i, (i + j) % m)) for i in range(m) for j in range(1, k // 2 + 1)}
+    if k % 2:
+        edges |= {frozenset((i, i + m // 2)) for i in range(m // 2)}
+    edges = [tuple(e) for e in edges]
+    have = set(map(frozenset, edges))
+    for _ in range(40 * len(edges)):  # mezclar intercambiando rivales
+        i, j = rng.randrange(len(edges)), rng.randrange(len(edges))
+        (a, b), (c, d) = edges[i], edges[j]
+        if rng.random() < 0.5:
+            c, d = d, c
+        if len({a, b, c, d}) < 4 or frozenset((a, c)) in have or frozenset((b, d)) in have:
+            continue
+        have -= {frozenset((a, b)), frozenset((c, d))}
+        have |= {frozenset((a, c)), frozenset((b, d))}
+        edges[i], edges[j] = (a, c), (b, d)
+    order = list(nodes)
+    rng.shuffle(order)
+    return [(order[a], order[b]) for a, b in edges]
+
+
+def cross_pairs(xs, ys, k, rng):
+    """Cruces al azar entre dos bombos del mismo tamaño: cada uno juega k partidos contra el otro bombo."""
+    m = len(xs)
+    if k > m or len(ys) != m:
+        return None
+    edges = [(i, (i + j) % m) for i in range(m) for j in range(k)]
+    have = set(edges)
+    for _ in range(40 * max(1, len(edges))):
+        i, j = rng.randrange(len(edges)), rng.randrange(len(edges))
+        (a, b), (c, d) = edges[i], edges[j]
+        if a == c or b == d or (a, d) in have or (c, b) in have:
+            continue
+        have -= {(a, b), (c, d)}
+        have |= {(a, d), (c, b)}
+        edges[i], edges[j] = (a, d), (c, b)
+    xo, yo = list(xs), list(ys)
+    rng.shuffle(xo)
+    rng.shuffle(yo)
+    return [(xo[a], yo[b]) for a, b in edges]
+
+
+def champions_draw(ranked, per_player, rng=None):
+    """Sorteo de la fase liga como en la Champions: bombos por puntos (4 si se puede, si no 2 o 1) y cada jugador
+    enfrenta la misma cantidad de rivales de cada bombo. Devuelve (cruces, bombos) o (None, None)."""
+    import random
+    rng = rng or random.Random()
+    n = len(ranked)
+    for npots in (4, 2, 1):
+        if n % npots or per_player % npots:
+            continue
+        size, k = n // npots, per_player // npots
+        pots = [ranked[i * size:(i + 1) * size] for i in range(npots)]
+        pairs = []
+        for i in range(npots):
+            inner = regular_pairs(pots[i], k, rng)
+            if inner is None:
+                pairs = None
+                break
+            pairs += inner
+            for j in range(i + 1, npots):
+                cross = cross_pairs(pots[i], pots[j], k, rng)
+                if cross is None:
+                    pairs = None
+                    break
+                pairs += cross
+            if pairs is None:
+                break
+        if pairs is not None:
+            rng.shuffle(pairs)
+            return [list(p) for p in pairs], pots
+    return None, None
+
+
+def champions_per_player(n, wanted):
+    """Partidos por jugador en la fase liga: lo pedido (8 por defecto, como la Champions), sin pasar de n-1 y
+    par si el número de jugadores es impar (cada partido es entre 2)."""
+    try:
+        m = int(wanted or 8)
+    except (TypeError, ValueError):
+        m = 8
+    m = max(1, min(m, n - 1))
+    if (n * m) % 2:
+        m -= 1
+    return m
 
 
 def ko_seeds(t, now):
@@ -1588,6 +1799,9 @@ details.tours summary{cursor:pointer;padding:8px 0;font-weight:700;color:#ffd56b
 .titem b{color:#ffe9a8}.live{background:#3a3216;border-radius:10px;padding:8px 10px;margin:6px 0;display:block;
 color:#ffe9a8;text-decoration:none}
 .groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px}
+table.ucl tr.zd td:first-child{box-shadow:inset 4px 0 #3fb36b}table.ucl tr.zp td:first-child{box-shadow:inset 4px 0 #4f7cff}
+table.ucl tr.ze td:first-child{box-shadow:inset 4px 0 #c0485a}table.ucl tr.ze td{opacity:.72}
+.zl{font-size:.82rem;margin:.2em 0 .5em}.zl span{margin-right:12px}.zl .zd{color:#3fb36b}.zl .zp{color:#7f9dff}.zl .ze{color:#e06b7c}
 .podium{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 10px}.podium div{flex:1;min-width:110px;background:#171c2e;
 border-radius:10px;padding:10px;text-align:center;font-weight:700}.podium span{display:block;font-size:1.6rem}
 .fame{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin-top:8px}
@@ -1921,7 +2135,8 @@ def bracket_html(t):
         if p is None:
             return f'<div class="bk-s tbd {side}" style="{st}"><span class="nm">Por definir</span></div>'
         if p == BYE:
-            return f'<div class="bk-s bye {side}" style="{st}"><span class="nm">—</span></div>'
+            txt = "Pasa directo" if t.get("format") == "champions" else "—"
+            return f'<div class="bk-s bye {side}" style="{st}"><span class="nm">{txt}</span></div>'
         cls = " w" if win == p else (" l" if win else "")
         ch = pchars.get(p.lower())
         pic = avatar(ch, "bk-av") if ch else '<span class="bk-av ini">?</span>'
@@ -1961,6 +2176,8 @@ def bracket_html(t):
         rnd = rounds[r]
         half = len(rnd) // 2
         title = names.get(len(rnd), f"Ronda de {2 * len(rnd)}")
+        if r == 0 and t.get("format") == "champions":
+            title = "Play-off"
         for side, ms in (("L", rnd[:half]), ("R", rnd[half:])):
             x = colx(r, side)
             heads.append(f'<div class="bk-h" style="left:{x}px;top:{top_h:.0f}px;width:{W}px">{title}</div>')
@@ -2057,9 +2274,57 @@ def tournament_body(t):
                 if t["format"] == "grupos+eliminacion" and t["ko_txt"] else "")
         parts.append(f'<h2>Eliminatoria{when}</h2><p class="sub">Al mejor de {t["bo"]}: pasa quien gane '
                      f'{t["bo"] // 2 + 1} duelo(s) primero.</p>{bracket_html(t)}')
+    if t["format"] == "champions":
+        parts.append(champions_html(t))
     if t["format"] == "liga":
         parts.append(f'<h2>Tabla</h2><p class="sub">3 puntos por victoria y 1 por empate. {TIE_NOTE}</p>{league_table(t["rows"], 0, t["pchars"])}')
     return "".join(parts)
+
+
+def champions_html(t):
+    """Fase liga (tabla con las zonas de la Champions y los cruces de cada uno) y la eliminatoria."""
+    rows = t.get("league_rows") or []
+    n = len(t["everyone"])
+    k = champions_sizes(n)
+    d = k // 2
+    per = t["per_player"] or max((len(r["rivals"]) for r in rows), default=0)
+    pc = t["pchars"]
+    head = ('<tr><th>#</th><th>Jugador</th><th>Pts</th><th>PJ</th><th>G</th><th>E</th><th>P</th>'
+            '<th title="Duelos ganados - duelos perdidos">Dif</th><th>Turnos</th></tr>')
+    trs = []
+    for i, r in enumerate(rows, 1):
+        zone = "zd" if i <= d else ("zp" if i <= d + k else "ze")
+        dif = r["dw"] - r["dl"]
+        trs.append(f'<tr class="{zone}"><td>{i}</td><td class="n">{avatar(pc.get(r["name"].lower()))}'
+                   f'{html.escape(r["name"])}</td><td class="p">{r["pts"]}</td><td>{r["pj"]}/{len(r["rivals"])}</td>'
+                   f'<td>{r["g"]}</td><td>{r["e"]}</td><td>{r["p"]}</td><td>{"+" if dif > 0 else ""}{dif}</td>'
+                   f'<td>{r["turns"]}</td></tr>')
+    legend = (f'<p class="zl"><span class="zd">■ Directo a {html.escape(ROUND_OF.get(k, "la eliminatoria"))}</span> '
+              f'<span class="zp">■ Play-off</span>' + (' <span class="ze">■ Eliminado</span>' if n > d + k else "") + "</p>")
+    mark = {"w": "✅", "l": "❌", "d": "🤝", "": "⏳"}
+    fixtures = "".join(
+        f'<div class="duel"><b>{avatar(pc.get(r["name"].lower()))}{html.escape(r["name"])}</b><div class="muted">'
+        + " · ".join(f'{mark[res]} {html.escape(op)}' + (f" ({wa}-{wb})" if t["bo"] > 1 and (wa or wb) else "")
+                     for op, res, wa, wb in sorted(r["rivals"], key=lambda x: x[0].lower()))
+        + "</div></div>" for r in sorted(rows, key=lambda r: r["name"].lower()))
+    pots = ""
+    if len(t["pots"]) > 1:
+        pots = "".join(f'<div class="duel"><b>Bombo {i}</b><div class="muted">{html.escape(", ".join(p))}</div></div>'
+                       for i, p in enumerate(t["pots"], 1))
+        pots = f'<details class="tours"><summary>🎱 Bombos del sorteo</summary>{pots}</details>'
+    bo = (f" Cada partido es al mejor de {t['bo']}: lo gana quien llegue primero a {t['bo'] // 2 + 1} victoria(s)."
+          if t["bo"] > 1 else " Cada partido es un duelo.")
+    when = f' <span class="muted">(hasta el {html.escape(t["ko_txt"])})</span>' if t["ko_txt"] else ""
+    out = (f'<h2>Fase liga{when}</h2><p class="sub">{html.escape(champions_text(n, per, t["pots"] or [1]))}{bo} '
+           f'Desempate: diferencia de duelos, duelos ganados y, si siguen iguales, el que menos turnos acumuló.</p>'
+           f'{legend}<table class="ucl">{head}{"".join(trs)}</table>'
+           f'<details class="tours"><summary>📋 Partidos de cada jugador (✅ ganó · ❌ perdió · 🤝 empate · ⏳ por jugar)</summary>'
+           f'{fixtures}</details>{pots}')
+    when = f' <span class="muted">(desde el {html.escape(t["ko_txt"])})</span>' if t["ko_txt"] else ""
+    out += (f'<h2>Eliminatoria{when}</h2><p class="sub">Al mejor de {t["bo"]}: pasa quien gane {t["bo"] // 2 + 1} '
+            f'duelo(s) primero. Los cruces salen de la tabla de la fase liga cuando empieza la eliminatoria.</p>'
+            f'{bracket_html(t)}')
+    return out
 
 
 def tournaments_list_html(tours):
@@ -2831,6 +3096,14 @@ function sel(v,k,withBye){var o=PV.jugadores.map(function(n){return '<option val
  if(withBye)o+='<option value=""'+(v===''?' selected':'')+'>— pasa directo el rival</option>';return '<select data-k="'+k+'">'+o+'</select>'}
 var RN={2:'Final',4:'Semifinal',8:'Cuartos de final',16:'Octavos de final',32:'Dieciseisavos de final',64:'Treintaidosavos de final'};
 function draw(){var h='',v=$('t_vista');
+ if(PV.formato==='champions'){var R={};PV.jugadores.forEach(function(n){R[n]=[]});
+  PV.orden.forEach(function(p){(R[p[0]]=R[p[0]]||[]).push(p[1]);(R[p[1]]=R[p[1]]||[]).push(p[0])});
+  h='<p class="sub">'+esc(PV.texto)+'</p>';
+  if(PV.bombos.length>1)h+=PV.bombos.map(function(b,i){return '<div class="duel"><b>Bombo '+(i+1)+'</b><div class="muted">'+b.map(lab).join(', ')+'</div></div>'}).join('');
+  h+='<p class="sub"><b>Rivales de cada uno en la fase liga ('+PV.partidos+' partidos):</b></p>'+PV.jugadores.map(function(n){
+   return '<div class="duel"><b>'+lab(n)+'</b><div class="muted">vs '+R[n].map(esc).join(', ')+'</div></div>'}).join('');
+  h+='<p><button type="button" id="t_resort">🎲 Sortear otra vez</button></p>';
+  v.innerHTML=h;$('t_resort').onclick=function(){$('t_prev').click()};return}
  if(PV.formato==='liga'){h='<p class="sub">Liga: todos contra todos.</p><p>'+PV.jugadores.map(lab).join(', ')+'</p>'}
  else if(PV.formato==='eliminacion'){var S=PV.orden,n=S.length,ok=n>=2&&!(n&(n-1));
   h='<p class="sub"><b>'+(ok&&RN[n]||'Primera ronda')+'</b> · '+gana()+' pasa a la siguiente ronda.</p>';
@@ -2856,7 +3129,7 @@ function payload(){var P=[];[].forEach.call(tab.rows,function(r,k){if(!k)return;
  if(i[0].value.trim())P.push({jugador:i[0].value.trim(),personaje:i[1].value.trim()})});
  function v(i){return $(i).value.trim()}
  return {nombre:v('t_nombre'),categoria:v('t_cat'),formato:v('t_fmt'),fin:v('t_fin'),al_mejor_de:v('t_bo'),grupos:v('t_ng'),
- clasifican:v('t_cl'),inicio_eliminacion:v('t_ko'),participantes:P}}
+ clasifican:v('t_cl'),inicio_eliminacion:v('t_ko'),partidos:v('t_pp'),participantes:P}}
 $('t_prev').onclick=function(){var d=payload();if(d.participantes.length<2){st('Hacen falta al menos 2 participantes.');return}
  $('t_vista').innerHTML='<p class="muted">Armando los enfrentamientos…</p>';
  fetch('/admin',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},
@@ -2931,8 +3204,9 @@ $('t_img2').onchange=function(){var f=this.files[0];if(!f)return;ocr(f,function(
   st('Leí '+people.length+' participantes y '+(gk.length?gk.length+' grupos':(orden.length/2)+' llaves')+
    '. Revisa los nombres y los enfrentamientos, y corrige lo que haga falta.')})};
 $('t_add').onclick=function(){row('','')};
-function fmt(){var v=$('t_fmt').value;$('t_gr').hidden=v.indexOf('grupos')<0;$('t_kol').hidden=v!=='grupos+eliminacion'}
-$('t_fmt').onchange=function(){fmt();drop()};fmt();$('t_ng').oninput=drop;
+function fmt(){var v=$('t_fmt').value;$('t_gr').hidden=v.indexOf('grupos')<0;$('t_ch').hidden=v!=='champions';
+ $('t_kol').hidden=v!=='grupos+eliminacion'&&v!=='champions'}
+$('t_fmt').onchange=function(){fmt();drop()};fmt();$('t_ng').oninput=drop;$('t_pp').oninput=drop;
 $('nt').onsubmit=function(){var d=payload();
  if(d.participantes.length<2){st('Hacen falta al menos 2 participantes.');return false}
  if(PV&&PV.formato===d.formato&&PV.formato!=='liga'){var n=PV.orden.length;
@@ -2967,12 +3241,14 @@ Con «Ver enfrentamientos» ves quién juega contra quién y puedes cambiarlo a 
 <label>Nombre del torneo<input id="t_nombre" required maxlength="60"></label>
 <label>Categoría (apartado del Salón de la Fama)<input id="t_cat" list="l_cat" maxlength="60"></label>
 <label>Formato<select id="t_fmt"><option value="eliminacion">Eliminación directa</option><option value="liga">Liga</option>
-<option value="grupos">Fase de grupos</option><option value="grupos+eliminacion">Fase de grupos y eliminatoria</option></select></label>
+<option value="grupos">Fase de grupos</option><option value="grupos+eliminacion">Fase de grupos y eliminatoria</option>
+<option value="champions">Formato Champions (fase liga y eliminatoria)</option></select></label>
 <label>Fin del torneo (empieza al crearlo: cada uno juega cuando pueda)<input type="date" id="t_fin" required></label>
 <label>Al mejor de<select id="t_bo"><option>1</option><option selected>3</option><option>5</option></select></label>
 <div id="t_gr" hidden><label>Cantidad de grupos (vacío = uno cada 4 jugadores)<input type="number" id="t_ng" min="1" max="16"></label>
-<label>Clasifican por grupo<input type="number" id="t_cl" min="1" value="2"></label>
-<label id="t_kol">Inicio de la eliminatoria<input type="date" id="t_ko"></label></div>
+<label>Clasifican por grupo<input type="number" id="t_cl" min="1" value="2"></label></div>
+<div id="t_ch" hidden><label>Partidos por jugador en la fase liga (en la Champions son 8)<input type="number" id="t_pp" min="1" max="40" value="8"></label></div>
+<label id="t_kol">Inicio de la eliminatoria<input type="date" id="t_ko"></label>
 <label>📷 Imagen con los participantes y sus personajes (los enfrentamientos se arman solos)<input type="file" id="t_img" accept="image/*"></label>
 <label>📷 Imagen con los enfrentamientos ya armados (por ejemplo «Luisy - Yugi vs Lucius - Kaiba», o «Grupo A» con sus jugadores)<input type="file" id="t_img2" accept="image/*"></label>
 <p id="t_st" class="muted"></p>
@@ -2994,7 +3270,7 @@ Con «Ver enfrentamientos» ves quién juega contra quién y puedes cambiarlo a 
                 f'<button name="a" value="tour_chars">Guardar personajes</button></form></details>')
     def add_form(t):
         """Agregar a alguien que se animó tarde."""
-        if time.time() >= t["end"]:
+        if time.time() >= t["end"] or t["format"] == "champions":
             return ""
         head = '<details><summary class="muted">➕ Agregar participante</summary>'
         extra = ""
@@ -3134,6 +3410,12 @@ def arrange_tournament(fmt, people, d, pts):
     out = {}
     if fmt == "liga":
         out["participantes"] = ranked
+    elif fmt == "champions":
+        out["participantes"] = ranked
+        per = champions_per_player(len(ranked), d.get("partidos"))
+        out["partidos_por_jugador"] = per
+        if len(ranked) >= 4 and per >= 1:
+            out["cruces"], out["bombos"] = champions_draw(ranked, per)
     elif fmt == "eliminacion":
         out["participantes"] = seeded_slots(ranked)
     else:
@@ -3164,6 +3446,24 @@ def manual_order(fmt, names, order, amap):
         if any(not slots[i] and not slots[i + 1] for i in range(0, size, 2)):
             return None, "⚠ Hay una llave sin ningún jugador: pon a alguien en ella."
         return {"participantes": slots}, None
+    if fmt == "champions":
+        if not isinstance(order, list):
+            return None, "⚠ La vista previa no coincide con los participantes: vuelve a tocar «Ver enfrentamientos»."
+        pairs, seen, count = [], set(), Counter()
+        for pair in order:
+            if not isinstance(pair, list) or len(pair) != 2:
+                return None, "⚠ Los cruces no se pudieron leer: vuelve a tocar «Ver enfrentamientos»."
+            a_, b_ = (pname(str(x).strip(), amap) for x in pair)
+            key = frozenset((a_.lower(), b_.lower()))
+            if a_.lower() not in want or b_.lower() not in want or len(key) < 2 or key in seen:
+                return None, "⚠ Los cruces no coinciden con los participantes: vuelve a tocar «Ver enfrentamientos»."
+            seen.add(key)
+            count[a_.lower()] += 1
+            count[b_.lower()] += 1
+            pairs.append([a_, b_])
+        if len(set(count[x] for x in want)) != 1:
+            return None, "⚠ No todos juegan la misma cantidad de partidos: vuelve a tocar «Ver enfrentamientos»."
+        return {"cruces": pairs}, None
     if fmt in ("grupos", "grupos+eliminacion"):
         if not isinstance(order, dict):
             return None, "⚠ La vista previa no coincide con los participantes: vuelve a tocar «Ver enfrentamientos»."
@@ -3187,8 +3487,24 @@ def admin_preview(raw):
     if len(people) < 2:
         return {"error": "Hacen falta al menos 2 participantes."}
     fmt = norm_format(d.get("formato"))
+    if fmt == "champions" and len(people) < 4:
+        return {"error": "El formato Champions necesita al menos 4 participantes."}
     pts = tour_points()
     arr, ranked = arrange_tournament(fmt, people, d, pts)
+    if fmt == "champions":
+        if not arr.get("cruces"):
+            return {"error": "No se pudo sortear la fase liga con esa cantidad de partidos: prueba con otro número."}
+        per = arr["partidos_por_jugador"]
+        note = ""
+        try:
+            if int(d.get("partidos") or 8) != per:
+                note = f" (ajusté los partidos por jugador a {per})"
+        except ValueError:
+            pass
+        return {"formato": fmt, "orden": arr["cruces"], "bombos": arr["bombos"], "partidos": per,
+                "texto": champions_text(len(ranked), per, arr["bombos"]) + note, "jugadores": ranked,
+                "puntos": {n: round(pts.get(n.lower(), START_PLAYER)) for n in ranked},
+                "personajes": {n: c for n, c in people if c}}
     return {"formato": fmt, "orden": arr.get("participantes") if fmt == "eliminacion" else arr.get("grupos"),
             "jugadores": ranked, "puntos": {n: round(pts.get(n.lower(), START_PLAYER)) for n in ranked},
             "personajes": {n: c for n, c in people if c}}
@@ -3218,6 +3534,8 @@ def admin_create_tournament(raw):
     if any(slug(str(x.get("nombre") or "Torneo")) + "-" + str(x.get("inicio")) == tid
            for x in load_json(TOURN, {}).get("torneos") or []):
         return "⚠ Ya hay un torneo con ese nombre y esa fecha de inicio."
+    if fmt == "champions" and len(people) < 4:
+        return "⚠ El formato Champions necesita al menos 4 participantes."
     pts = tour_points()
     arr, ranked = arrange_tournament(fmt, people, d, pts)
     if d.get("orden") is not None and fmt != "liga":  # cambiado a mano en la vista previa
@@ -3225,6 +3543,10 @@ def admin_create_tournament(raw):
         if err:
             return err
         arr.update(man)
+        if fmt == "champions":
+            arr["partidos_por_jugador"] = len(man["cruces"]) * 2 // len(ranked)
+    if fmt == "champions" and not arr.get("cruces"):
+        return "⚠ No se pudo sortear la fase liga con esa cantidad de partidos: prueba con otro número."
     try:
         bo = int(d.get("al_mejor_de") or 1)
     except ValueError:
@@ -3233,7 +3555,7 @@ def admin_create_tournament(raw):
          "fin": end, "al_mejor_de": bo if bo in (1, 3, 5) else 1, "personajes": {n: c for n, c in people if c},
          "puntos_al_crear": {n: round(pts.get(n.lower(), START_PLAYER)) for n in ranked}, "_admin": True}
     t.update(arr)
-    if fmt == "grupos+eliminacion":
+    if fmt in ("grupos+eliminacion", "champions"):
         ko = str(d.get("inicio_eliminacion") or "").strip()
         try:
             parse_day(ko)
