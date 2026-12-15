@@ -65,7 +65,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.45"
+VERSION = "3.46"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -1793,7 +1793,7 @@ form.nt label{display:flex;flex-direction:column;gap:3px;margin:7px 0;font-size:
 form.nt input,form.nt select,form.score input{background:#0f1320;color:#e8ecf5;border:1px solid #3c4878;border-radius:7px;padding:7px;font-size:.9rem}
 #t_tab input{width:100%;box-sizing:border-box}#t_tab input.bad{border-color:#ff6b6b;background:#2a1418}#t_tab input.new{border-color:#d9b44a}
 #t_tab td{padding:4px}form.score{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 0;border-top:1px solid #232a42;font-size:.88rem}
-form.score input{width:46px;padding:5px}.okmsg{background:#173a26;border-radius:8px;padding:8px 10px}.adm-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 4px;position:sticky;top:0;z-index:5;background:#0f1320;padding:6px 0}.adm-tabs a{text-decoration:none;font-size:.88rem;font-weight:600;padding:7px 11px;border-radius:9px;background:#1a2040;border:1px solid #3a4468;color:#e8ecff}.adm-tabs a.on{background:#ffd56b;color:#1b1600;border-color:#ffd56b}.errmsg{background:#4a1f26;border-radius:8px;padding:8px 10px}.match .tbd{color:#7f88a0;font-style:italic}
+form.score input{width:46px;padding:5px}.okmsg{background:#173a26;border-radius:8px;padding:8px 10px}.tpods{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0 8px}.tpods span{background:#171c2e;border:1px solid #2a3150;border-radius:9px;padding:6px 10px;font-weight:700}.tpods span.muted{background:none;border:0;font-weight:400}.adm-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 4px;position:sticky;top:0;z-index:5;background:#0f1320;padding:6px 0}.adm-tabs a{text-decoration:none;font-size:.88rem;font-weight:600;padding:7px 11px;border-radius:9px;background:#1a2040;border:1px solid #3a4468;color:#e8ecff}.adm-tabs a.on{background:#ffd56b;color:#1b1600;border-color:#ffd56b}.errmsg{background:#4a1f26;border-radius:8px;padding:8px 10px}.match .tbd{color:#7f88a0;font-style:italic}
 .usage{display:flex;align-items:center;gap:8px;margin:4px 0;font-size:.88rem}
 .usage .lbl{width:150px;flex-shrink:0}.usage .b{height:14px;background:#5b4bb0;border-radius:4px}
 .dl{font-size:.78rem;margin-left:6px;white-space:nowrap}
@@ -2434,6 +2434,63 @@ def tour_podium(t):
     return out
 
 
+def tour_places(t):
+    """Puestos de todos los que jugaron un torneo terminado: [(puesto, unidad)]. Los 3 primeros son los del podio
+    y del 4.º en adelante sigue la misma regla que el 3.º: más puntos, más victorias y, si empatan, menos turnos."""
+    pod = tour_podium(t)
+    if not pod:
+        return []
+    out = [(i, unit) for i, (_m, unit, _c) in enumerate(pod, 1)]
+    taken = {u.lower() for _i, u in out}
+    rest = sorted((r for r in t["rows"] if r["total"] and r["name"].lower() not in taken),
+                  key=lambda r: (-r["tpts"], -r["w"], r["turns"], r["name"].lower()))
+    out += [(len(out) + i, r["name"]) for i, r in enumerate(rest, 1)]
+    return out
+
+
+def player_tours(name, all_tours):
+    """Torneos terminados en que jugó «name»: [{puesto, de, torneo, personaje, pareja}] (el más reciente primero)."""
+    amap = alias_map()
+    key = canon(name, amap).lower()
+    out = []
+    for t in sorted((t for t in all_tours if t["state"] == "Terminado"), key=lambda t: -t["end"]):
+        places = tour_places(t)
+        for place, unit in places:
+            members = split_team(unit)
+            if key not in {canon(m, amap).lower() for m in members}:
+                continue
+            champ = place == 1
+            char = (((t.get("wchars") or {}).get(key) if champ else None) or (t.get("lchars") or {}).get(key)
+                    or (t.get("pchars") or {}).get(unit.lower()))
+            mates = [m for m in members if canon(m, amap).lower() != key]
+            out.append({"puesto": place, "de": len(places), "torneo": t, "personaje": char, "pareja": mates})
+            break
+    return out
+
+
+def player_tours_html(name, all_tours):
+    rows = player_tours(name, all_tours)
+    if not rows:
+        return ('<h2>🏆 Torneos</h2><p class="sub">Todavía no terminó ningún torneo en el que haya jugado.</p>')
+    cnt = Counter(r["puesto"] for r in rows)
+    medals = (f'<div class="tpods"><span>🥇 1.º × {cnt[1]}</span><span>🥈 2.º × {cnt[2]}</span>'
+              f'<span>🥉 3.º × {cnt[3]}</span><span class="muted">de {len(rows)} '
+              f'{"torneo jugado" if len(rows) == 1 else "torneos jugados"}</span></div>')
+    best = min(r["puesto"] for r in rows)
+    items = []
+    for r in (x for x in rows if x["puesto"] == best):
+        t = r["torneo"]
+        medal = {1: "🥇 ", 2: "🥈 ", 3: "🥉 "}.get(best, "")
+        who = (f' con {avatar(r["personaje"])}<b>{html.escape(r["personaje"])}</b>' if r["personaje"]
+               else " (personaje no reconocido)")
+        mate = f' · en pareja con {html.escape(" y ".join(r["pareja"]))}' if r["pareja"] else ""
+        items.append(f'<div class="duel">{medal}<b>{best}.º de {r["de"]}</b> en '
+                     f'<a href="/torneo{q(id=t["id"])}">{html.escape(t["name"])}</a>{who}{mate}'
+                     f'<div class="muted">{html.escape(t["label"])} · {html.escape(t["end_txt"])}</div></div>')
+    return (f'<h2>🏆 Torneos</h2><p class="sub">Sus puestos en los torneos terminados del server (de siempre).</p>'
+            f'{medals}<h3 style="margin:.6em 0 .3em">Su mejor participación</h3>{"".join(items)}')
+
+
 def place_chars(t, unit):
     """Personajes con los que jugó su último duelo del torneo un jugador (o cada miembro de la pareja)."""
     amap = alias_map()
@@ -3067,6 +3124,7 @@ def render_player(params):
 <p class="sub">{html.escape(period_label(key))} · Puesto {s["pos"]} de {len(players)} · <b>{s["points"]} puntos</b> ·
 {s["w"]} V, {s["l"]} D, {s["d"]} E ({s["pct"]}%) · Forma: {form_html(s)}</p>
 {tabs}
+{player_tours_html(name, all_tours)}
 <h2>Logros</h2>{('<div class="badges">' + "".join(f'<div class="badge">{x[1]} {html.escape(x[2])}<small>{html.escape(x[3])}</small></div>' for x in ach) + '</div>') if ach else '<p class="sub">Todavía ninguno.</p>'}
 <h2>Puntos después de cada duelo</h2>{chart_svg(s["history"])}
 <h2>Personajes que usa</h2>
