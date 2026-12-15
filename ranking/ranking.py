@@ -65,7 +65,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.47"
+VERSION = "3.48"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -542,6 +542,8 @@ def init_db():
         # con qué nombre se ve cada jugador (uno de sus nicks); clave: su nombre principal en minúsculas
         con.execute("create table if not exists shown(main text primary key, name text)")
         con.execute("create table if not exists addons_off(code integer primary key)")
+        # nombre cambiado a mano desde /admin (el torneo conserva su id, así no se pierde nada)
+        con.execute("create table if not exists tour_names(tid text primary key, name text)")
 
 
 def scan_once():
@@ -895,6 +897,87 @@ def split_team(entry):
     return [p.strip() for p in re.split(r"\s*&\s*", str(entry)) if p.strip()]
 
 
+EDITION_RE = re.compile(r"\s*\((\d+)\.ª edición\)\s*$", re.I)
+
+
+def base_name(name):
+    """«Copa Anime (3.ª edición)» -> «Copa Anime»."""
+    return EDITION_RE.sub("", str(name or "")).strip()
+
+
+def edition_of(name):
+    m = EDITION_RE.search(str(name or ""))
+    return int(m.group(1)) if m else 0
+
+
+def with_edition(base, n):
+    return f"{base} ({n}.ª edición)"
+
+
+def load_tour_names():
+    try:
+        with db_lock, db() as con:
+            return {r[0]: r[1] for r in con.execute("select tid, name from tour_names")}
+    except Exception:
+        return {}
+
+
+def repeated_names(tours):
+    """{nombre base en minúsculas: [torneos con ese nombre, del más antiguo al más nuevo]} (solo los repetidos)."""
+    groups = {}
+    for t in sorted(tours, key=lambda t: t["start"]):
+        groups.setdefault(base_name(t["name"]).lower(), []).append(t)
+    return {k: v for k, v in groups.items() if len(v) > 1}
+
+
+def admin_rename_tour(tid, new):
+    new = re.sub(r"\s+", " ", str(new or "")).strip()[:70]
+    t = next((x for x in tournaments_info() if x["id"] == tid), None)
+    if not t:
+        return "⚠ No encontré ese torneo."
+    if not new:
+        return "⚠ Escribe el nombre nuevo."
+    with db_lock, db() as con:
+        con.execute("insert or replace into tour_names(tid, name) values(?,?)", (tid, new))
+    return f"✅ «{t['name']}» ahora se llama «{new}»."
+
+
+def admin_number_editions(key):
+    """Pone «(1.ª edición)», «(2.ª edición)»… a los torneos que tienen el mismo nombre, por fecha de inicio."""
+    group = repeated_names(tournaments_info()).get(str(key or "").lower())
+    if not group:
+        return "⚠ Ya no hay torneos repetidos con ese nombre."
+    base = base_name(group[0]["name"])
+    with db_lock, db() as con:
+        for i, t in enumerate(group, 1):
+            con.execute("insert or replace into tour_names(tid, name) values(?,?)", (t["id"], with_edition(base, i)))
+    return f"✅ Listo: {len(group)} torneos «{base}» numerados del 1.ª al {len(group)}.ª edición, por fecha."
+
+
+def admin_names_html(tours):
+    """Cambiar el nombre de cualquier torneo (también los terminados) y numerar las ediciones repetidas."""
+    rep_html = ""
+    for key, group in repeated_names(tours).items():
+        if [edition_of(t["name"]) for t in group] == list(range(1, len(group) + 1)):
+            continue  # ya están numerados en orden
+        names = " · ".join(f'«{html.escape(t["name"])}» ({html.escape(t["start_txt"])})' for t in group)
+        rep_html += (f'<div class="duel"><b>⚠ Nombre repetido: {html.escape(base_name(group[0]["name"]))}</b>'
+                     f'<div class="muted">{names}</div><form method="post" action="/admin">'
+                     f'<input type="hidden" name="f" value="{html.escape(key)}"><button name="a" value="numerar">'
+                     f'🔢 Numerar ediciones (1.ª, 2.ª…) por fecha</button></form></div>')
+    rows = "".join(
+        f'<div class="duel"><a href="/torneo{q(id=t["id"])}"><b>{html.escape(t["name"])}</b></a>'
+        f'<div class="muted">{html.escape(t["start_txt"])} al {html.escape(t["end_txt"])} · {html.escape(t["state"])}</div>'
+        f'<form method="post" action="/admin" class="score"><input type="hidden" name="f" value="{html.escape(t["id"])}">'
+        f'<input name="nombre" value="{html.escape(t["name"])}" maxlength="70" style="width:min(320px,100%)">'
+        f'<button name="a" value="renombrar">Guardar nombre</button></form></div>'
+        for t in sorted(tours, key=lambda t: -t["start"]))
+    return (f'<h2 id="nombres">✏️ Nombre y edición de los torneos</h2><p class="sub">Puedes cambiarle el nombre a '
+            f'cualquier torneo, también a los que ya terminaron. Si creas un torneo con un nombre que ya existe, se le '
+            f'agrega solo su número de edición (por ejemplo «(2.ª edición)»).</p>{rep_html}'
+            f'<details class="tours"><summary>Ver todos los torneos ({len(tours)})</summary>{rows}</details>')
+
+
 def load_admin_tours():
     """Torneos creados desde la página de administración (con la imagen de participantes)."""
     try:
@@ -1055,6 +1138,7 @@ def tournaments_info():
     amap = alias_map()
     scores = load_tour_scores()
     ends = load_tour_end()
+    renamed = load_tour_names()
     for t in (load_json(TOURN, {}).get("torneos") or []) + load_admin_tours():
         try:
             unit_of = {}   # frozenset(miembros en minúsculas) -> nombre del jugador o del equipo
@@ -1089,7 +1173,7 @@ def tournaments_info():
                         fixtures.append((a_, b_))
             fmt = norm_format(t.get("formato"))
             ko = t.get("inicio_eliminacion")
-            name = str(t.get("nombre") or "Torneo")
+            name = renamed.get(tid) or str(t.get("nombre") or "Torneo")
             label = str(t.get("tipo") or FORMAT_LABELS[fmt])
             end = parse_day(t.get("fin") or t["inicio"], end=True)
             end_txt = t.get("fin") or t["inicio"]
@@ -3637,6 +3721,13 @@ def admin_create_tournament(raw):
     people = tour_people(d)
     if len(people) < 2:
         return "⚠ Hacen falta al menos 2 participantes."
+    same = [x for x in tournaments_info() if base_name(x["name"]).lower() == base_name(name).lower()]
+    edition_note = ""
+    if same:  # nombre repetido: se le agrega su número de edición
+        n = max([len(same)] + [edition_of(x["name"]) for x in same]) + 1
+        name = with_edition(base_name(name), n)
+        edition_note = (f" Como ya había {len(same)} {'torneo' if len(same) == 1 else 'torneos'} con ese nombre, "
+                        f"quedó como «{name}».")
     tid = slug(name) + "-" + start
     if any(slug(str(x.get("nombre") or "Torneo")) + "-" + str(x.get("inicio")) == tid
            for x in load_json(TOURN, {}).get("torneos") or []):
@@ -3674,7 +3765,7 @@ def admin_create_tournament(raw):
     with db_lock, db() as con:
         con.execute("insert or replace into admin_tours(tid, data, ts) values(?,?,?)",
                     (tid, json.dumps(t, ensure_ascii=False), int(time.time())))
-    return f"✅ Torneo «{name}» creado con {len(ranked)} participantes."
+    return f"✅ Torneo «{name}» creado con {len(ranked)} participantes.{edition_note}"
 
 
 def admin_set_score(f, form, remove):
@@ -4055,7 +4146,7 @@ def render_admin(params=None):
 en la pestaña «↩ Anulados», desde donde los puedes restaurar.</p>
 {''.join(items) or '<p class="sub">Todavía no hay duelos registrados.</p>'}</section>
 <section class="adm-sec" id="sec-anulados">{ann_sec}</section>
-<section class="adm-sec" id="sec-torneos">{signs_html}{admin_tournaments_html(all_duels, all_tours, _allp)}</section>
+<section class="adm-sec" id="sec-torneos">{signs_html}{admin_tournaments_html(all_duels, all_tours, _allp)}{admin_names_html(all_tours)}</section>
 <section class="adm-sec" id="sec-jugadores">{admin_nicks_html(_allp)}</section>
 <section class="adm-sec" id="sec-efectos">{admin_addons_html()}</section>
 <section class="adm-sec" id="sec-herramientas"><h2>🧰 Herramientas</h2>
@@ -4329,6 +4420,10 @@ class Handler(BaseHTTPRequestHandler):
                 con.execute("delete from nicks where lower(nick)=?", (f.strip().lower(),))
             load_nicks()
             msg, anchor = f"✅ «{f}» ya no cuenta como otro jugador.", "#nicks"
+        elif a == "renombrar" and f:
+            msg, anchor = admin_rename_tour(f, (form.get("nombre") or [""])[0]), "#nombres"
+        elif a == "numerar" and f:
+            msg, anchor = admin_number_editions(f), "#nombres"
         elif a in ("compl_on", "compl_off") and f:
             msg, anchor = admin_addon(f, a == "compl_on"), "#efectos"
         elif a == "torneo_duelo" and f:
