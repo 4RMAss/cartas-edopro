@@ -1,0 +1,51 @@
+--Magic Metal Force (Anime)
+--Script: 4RMAss · Anime Server by 4RMAss
+local s,id=GetID()
+function s.initial_effect(c)
+	--Cuando un monstruo que controlas es elegido como objetivo de un ataque: equipa esta carta a ese monstruo
+	local e1=Effect.CreateEffect(c)
+	e1:SetCategory(CATEGORY_EQUIP)
+	e1:SetType(EFFECT_TYPE_ACTIVATE)
+	e1:SetCode(EVENT_BE_BATTLE_TARGET)
+	e1:SetProperty(EFFECT_FLAG_CARD_TARGET)
+	e1:SetCondition(function(e,tp) local d=Duel.GetAttackTarget() return d and d:IsControler(tp) and d:IsFaceup() end)
+	e1:SetTarget(function(e,tp,eg,ep,ev,re,r,rp,chk,chkc)
+		local d=Duel.GetAttackTarget()
+		if chkc then return chkc==d end
+		if chk==0 then return d:IsCanBeEffectTarget(e) end
+		Duel.SetTargetCard(d)
+		Duel.SetOperationInfo(0,CATEGORY_EQUIP,e:GetHandler(),1,0,0)
+	end)
+	e1:SetOperation(function(e,tp)
+		local c=e:GetHandler()
+		local tc=Duel.GetFirstTarget()
+		if not (c:IsRelateToEffect(e) and tc and tc:IsRelateToEffect(e) and tc:IsFaceup() and tc:IsControler(tp)) then return end
+		if not Duel.Equip(tp,c,tc) then return end
+		local e1=Effect.CreateEffect(c)
+		e1:SetType(EFFECT_TYPE_SINGLE)
+		e1:SetCode(EFFECT_EQUIP_LIMIT)
+		e1:SetValue(function(e,ec) return ec==e:GetLabelObject() end)
+		e1:SetLabelObject(tc)
+		e1:SetReset(RESET_EVENT|RESETS_STANDARD)
+		c:RegisterEffect(e1)
+	end)
+	c:RegisterEffect(e1)
+	--Gana 400 ATK/DEF; no le afectan los efectos de Magias del rival que lo elijan como objetivo
+	local e2=Effect.CreateEffect(c)
+	e2:SetType(EFFECT_TYPE_EQUIP)
+	e2:SetCode(EFFECT_UPDATE_ATTACK)
+	e2:SetValue(400)
+	c:RegisterEffect(e2)
+	local e3=e2:Clone()
+	e3:SetCode(EFFECT_UPDATE_DEFENSE)
+	c:RegisterEffect(e3)
+	local e4=Effect.CreateEffect(c)
+	e4:SetType(EFFECT_TYPE_EQUIP)
+	e4:SetCode(EFFECT_IMMUNE_EFFECT)
+	e4:SetValue(function(e,te)
+		if not (te:IsSpellEffect() and te:GetOwnerPlayer()~=e:GetHandlerPlayer() and te:IsHasProperty(EFFECT_FLAG_CARD_TARGET)) then return false end
+		local g=Duel.GetChainInfo(0,CHAININFO_TARGET_CARDS)
+		return g and g:IsContains(e:GetHandler():GetEquipTarget())
+	end)
+	c:RegisterEffect(e4)
+end

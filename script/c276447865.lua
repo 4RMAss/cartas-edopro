@@ -1,0 +1,32 @@
+--Xyz Agent (Anime)
+--Script: 4RMAss · Anime Server by 4RMAss
+local s,id=GetID()
+function s.initial_effect(c)
+	--Cuando un Monstruo Xyz que controlas batalla contra un Monstruo Xyz del rival: destierra esta carta de tu
+	--Cementerio; en esta batalla tu Monstruo Xyz puede activar su efecto que quita material sin quitarlo
+	local e1=Effect.CreateEffect(c)
+	e1:SetDescription(aux.Stringid(id,0))
+	e1:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_TRIGGER_O)
+	e1:SetCode(EVENT_BATTLE_CONFIRM)
+	e1:SetRange(LOCATION_GRAVE)
+	e1:SetCondition(function(e,tp)
+		local a,d=Duel.GetBattleMonster(tp)
+		return a and d and a:IsFaceup() and a:IsType(TYPE_XYZ) and d:IsFaceup() and d:IsType(TYPE_XYZ)
+	end)
+	e1:SetCost(Cost.SelfBanish)
+	e1:SetOperation(function(e,tp)
+		local a=Duel.GetBattleMonster(tp)
+		if not a then return end
+		local e1=Effect.CreateEffect(e:GetHandler())
+		e1:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_CONTINUOUS)
+		e1:SetCode(EFFECT_OVERLAY_REMOVE_REPLACE)
+		e1:SetLabelObject(a)
+		e1:SetCondition(function(e,tp,eg,ep,ev,re,r,rp)
+			return (r&REASON_COST)~=0 and re and re:GetHandler()==e:GetLabelObject() and ep==e:GetOwnerPlayer()
+		end)
+		e1:SetOperation(function(e) e:Reset() return true end)
+		e1:SetReset(RESET_PHASE|PHASE_DAMAGE)
+		Duel.RegisterEffect(e1,tp)
+	end)
+	c:RegisterEffect(e1)
+end
