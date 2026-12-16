@@ -1,0 +1,97 @@
+--Relinquished (Anime)
+--Script: 4RMAss · Anime Server by 4RMAss
+local s,id=GetID()
+function s.initial_effect(c)
+	c:EnableReviveLimit()
+	--Una vez por turno: absorbe 1 monstruo del rival (solo 1 a la vez); su ATK/DEF son los del monstruo absorbido
+	local e1=Effect.CreateEffect(c)
+	e1:SetDescription(aux.Stringid(id,0))
+	e1:SetCategory(CATEGORY_EQUIP)
+	e1:SetType(EFFECT_TYPE_IGNITION)
+	e1:SetRange(LOCATION_MZONE)
+	e1:SetProperty(EFFECT_FLAG_CARD_TARGET)
+	e1:SetCountLimit(1)
+	e1:SetCondition(function(e) return s.absorbed(e:GetHandler())==nil end)
+	e1:SetTarget(function(e,tp,eg,ep,ev,re,r,rp,chk,chkc)
+		if chkc then return chkc:IsLocation(LOCATION_MZONE) and chkc:IsControler(1-tp) and chkc:IsAbleToChangeControler() end
+		if chk==0 then return Duel.GetLocationCount(tp,LOCATION_SZONE)>0 and Duel.IsExistingTarget(Card.IsAbleToChangeControler,tp,0,LOCATION_MZONE,1,nil) end
+		Duel.Hint(HINT_SELECTMSG,tp,HINTMSG_EQUIP)
+		local g=Duel.SelectTarget(tp,Card.IsAbleToChangeControler,tp,0,LOCATION_MZONE,1,1,nil)
+		Duel.SetOperationInfo(0,CATEGORY_EQUIP,g,1,0,0)
+	end)
+	e1:SetOperation(function(e,tp)
+		local c=e:GetHandler()
+		local tc=Duel.GetFirstTarget()
+		if not (c:IsRelateToEffect(e) and c:IsFaceup() and tc and tc:IsRelateToEffect(e) and tc:IsMonster()) then return end
+		if s.absorbed(c) or not Duel.Equip(tp,tc,c,false) then return end
+		tc:RegisterFlagEffect(id,RESET_EVENT|RESETS_STANDARD,0,1)
+		local e1=Effect.CreateEffect(c)
+		e1:SetType(EFFECT_TYPE_SINGLE)
+		e1:SetProperty(EFFECT_FLAG_OWNER_RELATE)
+		e1:SetCode(EFFECT_EQUIP_LIMIT)
+		e1:SetValue(function(e,ec) return ec==e:GetOwner() end)
+		e1:SetReset(RESET_EVENT|RESETS_STANDARD)
+		tc:RegisterEffect(e1)
+	end)
+	c:RegisterEffect(e1)
+	local e2=Effect.CreateEffect(c)
+	e2:SetType(EFFECT_TYPE_SINGLE)
+	e2:SetProperty(EFFECT_FLAG_SINGLE_RANGE)
+	e2:SetRange(LOCATION_MZONE)
+	e2:SetCode(EFFECT_SET_ATTACK)
+	e2:SetValue(function(e,c) local ec=s.absorbed(c) return ec and math.max(ec:GetTextAttack(),0) or 0 end)
+	c:RegisterEffect(e2)
+	local e3=e2:Clone()
+	e3:SetCode(EFFECT_SET_DEFENSE)
+	e3:SetValue(function(e,c) local ec=s.absorbed(c) return ec and math.max(ec:GetTextDefense(),0) or 0 end)
+	c:RegisterEffect(e3)
+	--Si es atacado: puedes cambiar el objetivo al monstruo absorbido (el rival recibe el daño de batalla de esa batalla)
+	local e4=Effect.CreateEffect(c)
+	e4:SetDescription(aux.Stringid(id,1))
+	e4:SetType(EFFECT_TYPE_SINGLE+EFFECT_TYPE_TRIGGER_O)
+	e4:SetCode(EVENT_BE_BATTLE_TARGET)
+	e4:SetCondition(function(e) return s.absorbed(e:GetHandler())~=nil end)
+	e4:SetOperation(function(e,tp)
+		local c=e:GetHandler()
+		local ec=s.absorbed(c)
+		if not (ec and c:IsRelateToBattle()) then return end
+		local e1=Effect.CreateEffect(c)
+		e1:SetType(EFFECT_TYPE_SINGLE)
+		e1:SetCode(EFFECT_REFLECT_BATTLE_DAMAGE)
+		e1:SetValue(1)
+		e1:SetReset(RESET_EVENT|RESETS_STANDARD|RESET_PHASE|PHASE_DAMAGE)
+		c:RegisterEffect(e1)
+		local e2=Effect.CreateEffect(c)
+		e2:SetType(EFFECT_TYPE_SINGLE+EFFECT_TYPE_CONTINUOUS)
+		e2:SetCode(EFFECT_DESTROY_REPLACE)
+		e2:SetTarget(function(e,tp,eg,ep,ev,re,r,rp,chk)
+			local c=e:GetHandler()
+			local ec=s.absorbed(c)
+			if chk==0 then return c:IsReason(REASON_BATTLE) and not c:IsReason(REASON_REPLACE) and ec and ec:IsDestructable(e) end
+			Duel.Destroy(ec,REASON_EFFECT|REASON_REPLACE)
+			return true
+		end)
+		e2:SetReset(RESET_EVENT|RESETS_STANDARD|RESET_PHASE|PHASE_DAMAGE)
+		c:RegisterEffect(e2)
+	end)
+	c:RegisterEffect(e4)
+	--Si fuera a ser destruido por un efecto, puedes destruir el monstruo absorbido en su lugar
+	local e5=Effect.CreateEffect(c)
+	e5:SetType(EFFECT_TYPE_SINGLE+EFFECT_TYPE_CONTINUOUS)
+	e5:SetCode(EFFECT_DESTROY_REPLACE)
+	e5:SetTarget(function(e,tp,eg,ep,ev,re,r,rp,chk)
+		local c=e:GetHandler()
+		local ec=s.absorbed(c)
+		if chk==0 then return c:IsReason(REASON_EFFECT) and not c:IsReason(REASON_REPLACE) and ec and ec:IsDestructable(e) and not ec:IsStatus(STATUS_DESTROY_CONFIRMED) end
+		if Duel.SelectEffectYesNo(tp,c,aux.Stringid(id,2)) then
+			Duel.Destroy(ec,REASON_EFFECT|REASON_REPLACE)
+			return true
+		end
+		return false
+	end)
+	c:RegisterEffect(e5)
+end
+s.listed_names={41426869}
+function s.absorbed(c)
+	return c:GetEquipGroup():Filter(Card.HasFlagEffect,nil,id):GetFirst()
+end
