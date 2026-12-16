@@ -134,6 +134,12 @@ details.gh summary{cursor:pointer;padding:12px 14px;font-weight:600;list-style-p
 .note.ok{color:var(--ok)}
 footer{margin-top:28px;color:var(--muted);font-size:.76rem;border-top:1px solid var(--line);padding-top:12px}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+.dellist{display:flex;flex-direction:column;gap:6px}
+.delitem{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--well)}
+.delitem .dn{flex:1 1 200px;min-width:0;font-size:.88rem}
+.delitem .dn small{display:block;color:var(--muted);font-family:var(--f-mono);font-size:.72rem;margin-top:2px}
+.delitem select,.delitem input{font-size:.82rem}
+.delitem button{font-size:.8rem;padding:6px 10px}
 </style>
 
 <div class="wrap">
@@ -240,6 +246,23 @@ footer{margin-top:28px;color:var(--muted);font-size:.76rem;border-top:1px solid 
         <h2 id="h-scripts">Mis cartas <small>cartas-edopro</small> <span id="myBadge" class="badge live"></span></h2>
         <p class="note" id="myNote"></p>
         <div class="row"><label class="btn" for="cdbFile" style="text-transform:none;letter-spacing:0;color:var(--paper);font-size:.88rem">Cargar .cdb</label><input id="cdbFile" type="file" accept=".cdb,.db,.sqlite" hidden><button id="cdbGit" type="button">Actualizar ahora</button><button id="cdbReset" type="button">Volver a la copia integrada</button></div>
+        <details class="gh" id="delBox" style="margin-top:6px">
+          <summary>Borrar o recuperar cartas del repositorio</summary>
+          <div class="ghbody">
+            <p class="note">Quita cartas del servidor en un solo commit: su fila de la base de datos, su script y su imagen. Todo se guarda en <code>ranking/cartas_borradas.json</code>, así que cualquier carta borrada se puede recuperar tal como estaba. Usa el mismo token de GitHub que «Guardar en el repositorio».</p>
+            <div class="field"><label for="delQ">Carta a borrar (nombre o ID)</label><input id="delQ" type="text" list="delList" autocomplete="off" spellcheck="false" placeholder="p. ej. Speed World (Anime) o 276447878"><datalist id="delList"></datalist></div>
+            <div class="row"><button id="delAdd" type="button">Añadir a la lista</button><button id="delPrep" type="button" class="primary" style="font-size:.92rem;padding:9px 14px" hidden>Preparar borrado</button></div>
+            <div id="delSel" class="dellist"></div>
+            <div id="delPlan" hidden class="ghplan">
+              <p id="delPlanText" style="white-space:pre-line"></p>
+              <div class="row"><button id="delGo" class="primary" type="button" style="flex:1 1 160px;font-size:.95rem">Confirmar</button><button id="delCancel" type="button">Cancelar</button></div>
+            </div>
+            <p id="delNote" class="note" role="status" aria-live="polite"></p>
+            <div class="lbl" style="margin-top:6px">Cartas borradas <span id="delBadge" class="badge">…</span></div>
+            <div class="field"><input id="delFind" type="text" autocomplete="off" spellcheck="false" placeholder="Buscar entre las borradas…"></div>
+            <div id="delGone" class="dellist"></div>
+          </div>
+        </details>
         <div class="lbl" style="margin-top:4px">Scripts sueltos <span id="mapBadge" class="badge">0 cartas</span></div>
         <p class="note">Para cartas que aún no estén en la base de datos: carga sus <code>.lua</code> (p. ej. <code>c276447392.lua</code>) y la app tomará el ID del nombre del archivo y el nombre de la carta de los comentarios del inicio. Se leen en tu navegador; no se suben a ningún sitio.</p>
         <div class="row">
@@ -2665,6 +2688,257 @@ $('ghGo').addEventListener('click', async () => {
   } catch (e) { ghNote((e.message || String(e)) + (e.step ? ` [paso: ${e.step}]` : '') + ` · ${new Date().toLocaleTimeString('es')}`, 'warn'); }
   finally { btn.disabled = false; }
 });
+
+/* ---------- delete / restore cards of the repository (cdb row + script + image), with a registry to undo ---------- */
+const REG_PATH = 'ranking/cartas_borradas.json';
+const REG_HELP = 'Cartas quitadas del servidor. Se borran y se recuperan desde el creador de cartas (/creador). Guarda lo necesario para devolver cada carta tal como estaba (base de datos, script e imagen).';
+const SAFE_INT = 2 ** 53;
+const delNote = (t, kind) => { $('delNote').className = 'note' + (kind ? ' ' + kind : ''); $('delNote').textContent = t; };
+let delSel = [], delReg = { cartas: [] }, delPending = null;
+const isAnimeTag = n => /\(anime\)\s*$/i.test(n);
+function fillDelList() {
+  const frag = document.createDocumentFragment();
+  for (const c of MY_CARDS) { const o = document.createElement('option'); o.value = `${c.full} · ${c.id}`; frag.append(o); }
+  $('delList').replaceChildren(frag);
+}
+function findMine(q) {
+  q = String(q || '').trim(); if (!q) return null;
+  const m = q.match(/(\d{3,})\s*$/);
+  if (m) { const c = MY_CARDS.find(x => x.id === m[1]); if (c) return c; }
+  const k = norm(q); return MY_CARDS.find(x => norm(x.full) === k) || null;
+}
+const imgTarget = it => it.img === 'del' ? '' : it.img === 'other' ? it.other.trim() : it.img;
+function renderDelSel() {
+  const box = $('delSel'); box.replaceChildren();
+  delSel.forEach((it, idx) => {
+    const row = document.createElement('div'); row.className = 'delitem';
+    const dn = document.createElement('div'); dn.className = 'dn'; dn.textContent = it.name;
+    const sm = document.createElement('small'); sm.textContent = 'ID ' + it.id; dn.append(sm);
+    const sel = document.createElement('select');
+    const opt = (v, t) => { const o = document.createElement('option'); o.value = v; o.textContent = t; sel.append(o); };
+    it.bases.forEach(b => opt(b.id, `Su imagen pasa a «${b.full}» del juego base (${b.id})`));
+    opt('del', 'Borrar su imagen'); opt('other', 'Su imagen pasa a otra ID…');
+    sel.value = it.img;
+    const other = document.createElement('input'); other.type = 'text'; other.inputMode = 'numeric'; other.placeholder = 'ID'; other.style.width = '110px';
+    other.value = it.other; other.hidden = it.img !== 'other';
+    sel.addEventListener('change', () => { it.img = sel.value; other.hidden = it.img !== 'other'; delPending = null; $('delPlan').hidden = true; });
+    other.addEventListener('input', () => { it.other = other.value; delPending = null; $('delPlan').hidden = true; });
+    const x = document.createElement('button'); x.type = 'button'; x.textContent = 'Quitar';
+    x.addEventListener('click', () => { delSel.splice(idx, 1); delPending = null; $('delPlan').hidden = true; renderDelSel(); });
+    row.append(dn, sel, other, x); box.append(row);
+  });
+  $('delPrep').hidden = !delSel.length;
+}
+$('delAdd').addEventListener('click', async () => {
+  const c = findMine($('delQ').value);
+  if (!c) { delNote('No encontré esa carta en tu base de datos. Elígela de la lista o escribe su ID.', 'warn'); return; }
+  if (delSel.some(x => x.id === c.id)) { delNote('Esa carta ya está en la lista.'); return; }
+  try { await loadBaseCards(); } catch (e) {}
+  const k = keyName(c.full);
+  const bases = BASE_CARDS.filter(b => keyName(b.full) === k).sort((a, b) => isAnimeTag(b.full) - isAnimeTag(a.full));
+  delSel.push({ id: c.id, name: c.full, bases, img: bases.length && isAnimeTag(bases[0].full) ? bases[0].id : 'del', other: '' });
+  $('delQ').value = ''; delPending = null; $('delPlan').hidden = true; renderDelSel(); delNote('');
+});
+$('delQ').addEventListener('keydown', e => { if (e.key === 'Enter') $('delAdd').click(); });
+function needTok() {
+  if (ghTok) return false;
+  delNote('Primero guarda tu token de GitHub en «Configuración del repositorio» (junto al botón «Guardar en el repositorio»).', 'warn');
+  return true;
+}
+$('delPrep').addEventListener('click', () => {
+  if (!delSel.length || needTok()) return;
+  for (const it of delSel) if (it.img === 'other' && !/^\d{1,10}$/.test(it.other.trim())) { delNote(`Escribe la ID a la que pasa la imagen de ${it.name}.`, 'warn'); return; }
+  const lines = delSel.map(it => { const t = imgTarget(it); return `• ${it.name} (${it.id}): sale de la base de datos y se borra su script; ${t ? `su imagen pasa a la ID ${t}` : 'su imagen se borra'}.`; });
+  delPending = { kind: 'del', items: delSel.map(it => ({ id: it.id, name: it.name, target: imgTarget(it) })) };
+  $('delPlanText').textContent = `Se ${delSel.length > 1 ? `borrarán ${delSel.length} cartas` : 'borrará 1 carta'} en un solo commit:\n${lines.join('\n')}\nPodrás recuperarla${delSel.length > 1 ? 's' : ''} desde «Cartas borradas».`;
+  $('delGo').textContent = 'Confirmar y borrar'; $('delPlan').hidden = false; delNote('Revisa el cambio y confirma.');
+});
+$('delCancel').addEventListener('click', () => { delPending = null; $('delPlan').hidden = true; delNote('Cancelado.'); });
+
+// --- reading and writing the repository through the Git Data API ---
+function b64ToBytes(b64) { const s = atob(String(b64).replace(/\s/g, '')); const a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return a; }
+function bytesToB64(a) { let s = ''; for (let i = 0; i < a.length; i += 0x8000) s += String.fromCharCode.apply(null, a.subarray(i, i + 0x8000)); return btoa(s); }
+async function repoSnap(cfg) {
+  const R = `/repos/${cfg.repo}`;
+  const ref = await gh(cfg, `${R}/git/ref/heads/${encodeURIComponent(cfg.branch)}`, { step: 'leer la rama' });
+  const head = ref.object.sha;
+  const commit = await gh(cfg, `${R}/git/commits/${head}`, { step: 'leer el último commit' });
+  const trees = {};
+  const tree = async dir => {
+    if (dir in trees) return trees[dir];
+    let list = [];
+    if (!dir) list = (await gh(cfg, `${R}/git/trees/${commit.tree.sha}`, { step: 'leer los archivos' })).tree;
+    else {
+      const i = dir.lastIndexOf('/'), parent = await tree(i < 0 ? '' : dir.slice(0, i));
+      const e = parent.find(x => x.path === dir.slice(i + 1) && x.type === 'tree');
+      if (e) list = (await gh(cfg, `${R}/git/trees/${e.sha}`, { step: 'leer la carpeta ' + dir })).tree;
+    }
+    return (trees[dir] = list);
+  };
+  const shaOf = async path => {
+    const i = path.lastIndexOf('/'), t = await tree(i < 0 ? '' : path.slice(0, i));
+    const e = t.find(x => x.path === path.slice(i + 1) && x.type === 'blob'); return e ? e.sha : null;
+  };
+  const readBlob = async sha => b64ToBytes((await gh(cfg, `${R}/git/blobs/${sha}`, { step: 'descargar un archivo' })).content);
+  return { R, head, baseTree: commit.tree.sha, shaOf, readBlob };
+}
+const tableCols = (db, table) => db.exec(`pragma table_info(${table})`)[0].values.map(r => r[1]);
+// one row with exact values (quote() keeps 64-bit integers such as setcode intact)
+function rowOf(db, table, id) {
+  const cols = tableCols(db, table);
+  const r = db.exec(`select ${cols.map(c => `quote("${c}")`).join(',')} from ${table} where id=${Number(id)}`);
+  if (!r[0]) return null;
+  const out = {};
+  r[0].values[0].forEach((v, i) => {
+    v = String(v);
+    if (v === 'NULL') out[cols[i]] = null;
+    else if (/^-?\d+$/.test(v)) { const n = Number(v); out[cols[i]] = Math.abs(n) < SAFE_INT ? n : v; }
+    else if (v.startsWith("'")) out[cols[i]] = v.slice(1, -1).replace(/''/g, "'");
+    else out[cols[i]] = Number(v);
+  });
+  return out;
+}
+function insertRow(db, table, obj) {
+  const cols = tableCols(db, table).filter(c => c in obj);
+  const names = cols.map(c => `"${c}"`).join(',');
+  if (table === 'datas') {
+    const lit = v => v === null ? 'NULL' : typeof v === 'number' ? String(v) : /^-?\d+$/.test(v) ? v : `'${String(v).replace(/'/g, "''")}'`;
+    db.run(`insert into datas (${names}) values (${cols.map(c => lit(obj[c])).join(',')})`);
+  } else db.run(`insert into ${table} (${names}) values (${cols.map(() => '?').join(',')})`, cols.map(c => obj[c]));
+}
+// Reads the .cdb and the registry at the branch head, lets `build` change them, and saves everything in one commit.
+async function delCommit(cfg, build) {
+  const once = async () => {
+    const snap = await repoSnap(cfg);
+    const cdbSha = await snap.shaOf(CDB_PATH);
+    if (!cdbSha) throw new Error(`No encontré ${CDB_PATH} en el repositorio.`);
+    const SQL = await loadSql();
+    const db = new SQL.Database(await snap.readBlob(cdbSha));
+    try {
+      const regSha = await snap.shaOf(REG_PATH);
+      const reg = regSha ? JSON.parse(new TextDecoder().decode(await snap.readBlob(regSha))) : { _ayuda: REG_HELP, cartas: [] };
+      if (!Array.isArray(reg.cartas)) reg.cartas = [];
+      const res = await build(snap, db, reg);
+      const cdbBlob = await gh(cfg, `${snap.R}/git/blobs`, { step: 'subir la base de datos', method: 'POST', body: JSON.stringify({ content: bytesToB64(db.export()), encoding: 'base64' }) });
+      const regBlob = await gh(cfg, `${snap.R}/git/blobs`, { step: 'subir el registro de borradas', method: 'POST', body: JSON.stringify({ content: JSON.stringify(reg, null, 1) + '\n', encoding: 'utf-8' }) });
+      const tree = await gh(cfg, `${snap.R}/git/trees`, { step: 'preparar los archivos', method: 'POST', body: JSON.stringify({ base_tree: snap.baseTree, tree: [
+        { path: CDB_PATH, mode: '100644', type: 'blob', sha: cdbBlob.sha },
+        { path: REG_PATH, mode: '100644', type: 'blob', sha: regBlob.sha },
+        ...res.entries,
+      ] }) });
+      const commit = await gh(cfg, `${snap.R}/git/commits`, { step: 'crear el commit', method: 'POST', body: JSON.stringify({ message: res.message, tree: tree.sha, parents: [snap.head] }) });
+      await gh(cfg, `${snap.R}/git/refs/heads/${encodeURIComponent(cfg.branch)}`, { step: 'actualizar la rama', method: 'PATCH', body: JSON.stringify({ sha: commit.sha }) });
+      return { commit, res, reg };
+    } finally { db.close(); }
+  };
+  try { return await ghAuthRetry(cfg, once); }
+  catch (e) { if (e.status === 422 || e.status === 409) return await ghAuthRetry(cfg, once); throw e; } // the branch moved meanwhile: redo on the new head
+}
+const IMG_PATHS = id => ['jpg', 'png', 'jpeg', 'webp'].flatMap(x => [`pics/${id}.${x}`, `pics/field/${id}.${x}`]);
+const buildDel = P => async (snap, db, reg) => {
+  const entries = [], done = [], skipped = [], today = new Date().toISOString().slice(0, 10);
+  for (const it of P.items) {
+    const d = rowOf(db, 'datas', it.id), t = rowOf(db, 'texts', it.id);
+    if (!d) { skipped.push(`${it.name} (${it.id}) ya no estaba en la base de datos`); continue; }
+    const script = await snap.shaOf(`script/c${it.id}.lua`);
+    const imagenes = {};
+    for (const p of IMG_PATHS(it.id)) { const s = await snap.shaOf(p); if (s) imagenes[p] = s; }
+    const mainPath = Object.keys(imagenes).find(p => p.startsWith('pics/' + it.id + '.'));
+    let imagen_a = null;
+    if (it.target && mainPath) {
+      const ruta = `pics/${it.target}.${mainPath.split('.').pop()}`;
+      imagen_a = { ruta, antes: await snap.shaOf(ruta) };
+      entries.push({ path: ruta, mode: '100644', type: 'blob', sha: imagenes[mainPath] });
+    }
+    if (script) entries.push({ path: `script/c${it.id}.lua`, mode: '100644', type: 'blob', sha: null });
+    Object.keys(imagenes).forEach(p => entries.push({ path: p, mode: '100644', type: 'blob', sha: null }));
+    db.run('delete from datas where id=?', [Number(it.id)]); db.run('delete from texts where id=?', [Number(it.id)]);
+    const nombre = (t && t.name) || it.name;
+    reg.cartas = reg.cartas.filter(x => String(x.id) !== String(it.id));
+    reg.cartas.push({ id: Number(it.id), nombre, fecha: today, commit: snap.head, script, imagenes, imagen_a, datas: d, texts: t });
+    done.push(`${nombre} (${it.id})` + (imagen_a ? ` → imagen en ${imagen_a.ruta}` : ''));
+  }
+  if (!done.length) throw new Error(skipped.join('; ') || 'No había nada que borrar.');
+  return { entries, done, skipped, message: `Se ${done.length > 1 ? 'quitan' : 'quita'} del servidor: ${done.join(', ')}` };
+};
+const buildRes = P => async (snap, db, reg) => {
+  const e = reg.cartas.find(x => String(x.id) === String(P.id));
+  if (!e) throw new Error('Esa carta ya no está en la lista de borradas.');
+  if (rowOf(db, 'datas', e.id)) throw new Error(`Ya hay una carta con la ID ${e.id} en la base de datos: no se puede recuperar encima de ella.`);
+  if (await snap.shaOf(`script/c${e.id}.lua`)) throw new Error(`Ya existe script/c${e.id}.lua en el repositorio: no se puede recuperar encima.`);
+  insertRow(db, 'datas', e.datas); insertRow(db, 'texts', e.texts);
+  const entries = [];
+  if (e.script) entries.push({ path: `script/c${e.id}.lua`, mode: '100644', type: 'blob', sha: e.script });
+  Object.entries(e.imagenes || {}).forEach(([p, s]) => entries.push({ path: p, mode: '100644', type: 'blob', sha: s }));
+  let back = '';
+  if (e.imagen_a) {
+    const main = Object.entries(e.imagenes || {}).find(([p]) => p.startsWith(`pics/${e.id}.`));
+    const cur = await snap.shaOf(e.imagen_a.ruta);
+    if (cur && main && cur === main[1]) {  // still the copy made when it was deleted: put back what was there before
+      entries.push({ path: e.imagen_a.ruta, mode: '100644', type: 'blob', sha: e.imagen_a.antes || null });
+      back = e.imagen_a.antes ? ` (${e.imagen_a.ruta} vuelve a su imagen anterior)` : ` (se quita su imagen de ${e.imagen_a.ruta})`;
+    }
+  }
+  reg.cartas = reg.cartas.filter(x => x !== e);
+  return { entries, done: [`${e.nombre} (${e.id})`], skipped: [], message: `Se recupera ${e.nombre} (${e.id})${back}` };
+};
+$('delGo').addEventListener('click', async () => {
+  const P = delPending; if (!P || needTok()) return;
+  const cfg = ghCfg(), btn = $('delGo'); btn.disabled = true;
+  delNote(P.kind === 'del' ? 'Borrando en GitHub…' : 'Recuperando en GitHub…');
+  try {
+    const { commit, res, reg } = await delCommit(cfg, P.kind === 'del' ? buildDel(P) : buildRes(P));
+    delPending = null; $('delPlan').hidden = true;
+    if (P.kind === 'del') { delSel = []; renderDelSel(); }
+    delReg = reg; renderGone();
+    delNote((P.kind === 'del' ? 'Listo, borrada' + (res.done.length > 1 ? 's: ' : ': ') : 'Listo, recuperada: ') + res.done.join(', ') + '.'
+      + (res.skipped.length ? ' No se tocó: ' + res.skipped.join('; ') + '.' : '') + ' El servidor lo toma en unos 15 minutos. ', 'ok');
+    const a = document.createElement('a'); a.href = `https://github.com/${cfg.repo}/commit/${commit.sha}`; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'Ver commit'; a.style.color = 'var(--gold)';
+    $('delNote').append(a);
+    await syncCdb(true); fillDelList();
+  } catch (e) { delNote((e.message || String(e)) + (e.step ? ` [paso: ${e.step}]` : '') + ` · ${new Date().toLocaleTimeString('es')}`, 'warn'); }
+  finally { btn.disabled = false; }
+});
+// --- list of deleted cards ---
+async function loadReg() {
+  const cfg = ghCfg();
+  try {
+    const headers = { Accept: 'application/vnd.github.raw+json' }; if (ghTok) headers.Authorization = 'Bearer ' + ghTok;
+    const r = await fetch(`https://api.github.com/repos/${cfg.repo}/contents/${REG_PATH}?ref=${encodeURIComponent(cfg.branch)}`, { headers, cache: 'no-store' });
+    if (r.status === 404) delReg = { cartas: [] };
+    else if (!r.ok) throw new Error('GitHub respondió ' + r.status);
+    else delReg = await r.json();
+  } catch (e) { $('delBadge').textContent = 'sin conexión'; $('delGone').replaceChildren(); return; }
+  renderGone();
+}
+function renderGone() {
+  const all = (delReg.cartas || []).slice().reverse();
+  $('delBadge').textContent = all.length + (all.length === 1 ? ' carta' : ' cartas');
+  const q = norm($('delFind').value.trim());
+  const list = q ? all.filter(e => norm(e.nombre).includes(q) || String(e.id).includes(q)) : all;
+  const box = $('delGone'); box.replaceChildren();
+  if (!all.length) { const p = document.createElement('p'); p.className = 'note'; p.textContent = 'No hay cartas borradas.'; box.append(p); return; }
+  for (const e of list) {
+    const row = document.createElement('div'); row.className = 'delitem';
+    const dn = document.createElement('div'); dn.className = 'dn'; dn.textContent = e.nombre;
+    const sm = document.createElement('small');
+    sm.textContent = `ID ${e.id} · borrada el ${e.fecha}` + (e.imagen_a ? ` · su imagen está en ${e.imagen_a.ruta}` : ''); dn.append(sm);
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = 'Recuperar';
+    b.addEventListener('click', () => {
+      if (needTok()) return;
+      delPending = { kind: 'res', id: String(e.id) };
+      const imgs = Object.keys(e.imagenes || {});
+      $('delPlanText').textContent = `Se recuperará ${e.nombre} (${e.id}) tal como estaba: vuelve a la base de datos`
+        + (e.script ? ', con su script' : '') + (imgs.length ? ` y su imagen (${imgs.join(', ')})` : '') + '.'
+        + (e.imagen_a ? `\nLa copia de su imagen en ${e.imagen_a.ruta} ${e.imagen_a.antes ? 'vuelve a la imagen que tenía antes' : 'se quita'} (si nadie la cambió desde entonces).` : '');
+      $('delGo').textContent = 'Confirmar y recuperar'; $('delPlan').hidden = false; delNote('Revisa el cambio y confirma.');
+      $('delPlan').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    });
+    row.append(dn, b); box.append(row);
+  }
+}
+$('delFind').addEventListener('input', renderGone);
+$('delBox').addEventListener('toggle', () => { if ($('delBox').open) { fillDelList(); loadReg(); loadBaseCards(); } });
 
 /* ---------- custom templates & fonts (kept in this browser, IndexedDB) ---------- */
 const TPL = { img: {}, font: {}, names: {} };
