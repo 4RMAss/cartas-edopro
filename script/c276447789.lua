@@ -15,7 +15,7 @@ function s.initial_effect(c)
 	e1:SetOperation(function(e)
 		local c=e:GetHandler()
 		local a=Duel.GetAttacker()
-		if c:IsRelateToEffect(e) and c:IsFaceup() and a and a:IsAttackable() and not a:IsImmuneToEffect(e) then
+		if c:IsRelateToEffect(e) and c:IsFaceup() and a and a:IsRelateToBattle() and not a:IsImmuneToEffect(e) then
 			Duel.ChangeAttackTarget(c)
 		end
 	end)

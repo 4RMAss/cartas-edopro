@@ -37,7 +37,7 @@ function s.initial_effect(c)
 			if #ats>0 then
 				Duel.Hint(HINT_SELECTMSG,tp,HINTMSG_ATTACKTARGET)
 				Duel.CalculateDamage(tc,ats:Select(tp,1,1,nil):GetFirst())
-			elseif tc:IsCanAttackDirect() or Duel.GetFieldGroupCount(tp,0,LOCATION_MZONE)==0 then
+			elseif not tc:IsHasEffect(EFFECT_CANNOT_DIRECT_ATTACK) and Duel.GetFieldGroupCount(tp,0,LOCATION_MZONE)==0 then
 				Duel.CalculateDamage(tc,nil)
 			end
 		end

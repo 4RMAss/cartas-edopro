@@ -24,6 +24,6 @@ function s.operation(e,tp,eg,ep,ev,re,r,rp)
 	local c=e:GetHandler()
 	if c:IsRelateToEffect(e) and Duel.SpecialSummon(c,0,tp,tp,false,false,POS_FACEUP_ATTACK)>0 then
 		local a=Duel.GetAttacker()
-		if a and a:IsAttackable() and not a:IsImmuneToEffect(e) then Duel.ChangeAttackTarget(c) end
+		if a and a:IsRelateToBattle() and not a:IsImmuneToEffect(e) then Duel.ChangeAttackTarget(c) end
 	end
 end

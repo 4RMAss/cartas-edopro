@@ -20,7 +20,7 @@ function s.initial_effect(c)
 		local a=Duel.GetAttacker()
 		Duel.Hint(HINT_SELECTMSG,tp,HINTMSG_TARGET)
 		local jc=Duel.SelectMatchingCard(tp,s.jfilter,tp,LOCATION_MZONE,0,1,1,Duel.GetAttackTarget()):GetFirst()
-		if jc and a and a:IsAttackable() then Duel.ChangeAttackTarget(jc) end
+		if jc and a and a:IsRelateToBattle() then Duel.ChangeAttackTarget(jc) end
 	end)
 	c:RegisterEffect(e1)
 	--Cuando un monstruo tuyo ataca a uno del rival con ATK igual o mayor, si controlas un "Revival Jam": puedes hacer que
