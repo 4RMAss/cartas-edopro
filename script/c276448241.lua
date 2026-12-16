@@ -1,0 +1,36 @@
+--Dungeon Worm (Manga)
+--Script: 4RMAss · Anime Server by 4RMAss
+local s,id=GetID()
+function s.initial_effect(c)
+	--No puede ser Invocado de Modo Normal (pero sí Colocado)
+	local e1=Effect.CreateEffect(c)
+	e1:SetType(EFFECT_TYPE_SINGLE)
+	e1:SetProperty(EFFECT_FLAG_CANNOT_DISABLE+EFFECT_FLAG_UNCOPYABLE)
+	e1:SetCode(EFFECT_CANNOT_SUMMON)
+	c:RegisterEffect(e1)
+	--Se esconde bajo tierra: no puede ser elegido como objetivo de un ataque, salvo por monstruos equipados con "Salamandra"
+	local e2=Effect.CreateEffect(c)
+	e2:SetType(EFFECT_TYPE_SINGLE)
+	e2:SetProperty(EFFECT_FLAG_SINGLE_RANGE)
+	e2:SetRange(LOCATION_MZONE)
+	e2:SetCode(EFFECT_CANNOT_BE_BATTLE_TARGET)
+	e2:SetValue(function(e,ac) return not ac:GetEquipGroup():IsExists(Card.IsCode,1,nil,32268901) end)
+	c:RegisterEffect(e2)
+	--Cada vez que destruye en batalla un monstruo del rival: gana el 10% de su ATK original
+	local e3=Effect.CreateEffect(c)
+	e3:SetType(EFFECT_TYPE_SINGLE+EFFECT_TYPE_CONTINUOUS)
+	e3:SetCode(EVENT_BATTLE_DESTROYING)
+	e3:SetCondition(aux.bdcon)
+	e3:SetOperation(function(e)
+		local c=e:GetHandler()
+		if not c:IsFaceup() then return end
+		local e1=Effect.CreateEffect(c)
+		e1:SetType(EFFECT_TYPE_SINGLE)
+		e1:SetCode(EFFECT_UPDATE_ATTACK)
+		e1:SetValue(math.floor(math.max(c:GetBaseAttack(),0)/10))
+		e1:SetReset(RESET_EVENT|RESETS_STANDARD)
+		c:RegisterEffect(e1)
+	end)
+	c:RegisterEffect(e3)
+end
+s.listed_names={32268901}
