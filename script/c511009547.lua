@@ -1,5 +1,5 @@
 --Script: 4RMAss · Anime Server by 4RMAss
---D/D Savant Einstein
+--D/D Savant Einstein (Anime)
 --ディーディーまどうけんじゃアルベルト
 local s,id=GetID()
 function s.initial_effect(c)
