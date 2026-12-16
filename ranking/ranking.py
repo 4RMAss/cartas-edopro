@@ -65,7 +65,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.52"
+VERSION = "3.53"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -3590,7 +3590,26 @@ def player_highlights_html(name, mine, s, duels, period):
         d0, d1 = fmt_ts(best_span[0]).split(" ")[0], fmt_ts(best_span[1]).split(" ")[0]
         when = d0 + (f" al {d1}" if d1 != d0 else "")
         boxes.append(("🔥 Mejor racha", f'{best_run} victoria{"s" if best_run != 1 else ""} seguida{"s" if best_run != 1 else ""}',
-                      f'{when} · ahora lleva {s["streak"]}'))
+                      f'{when} · ahora lleva {s["streak"]} victoria{"s" if s["streak"] != 1 else ""}'))
+    worst_run, run, run_start, worst_span = 0, 0, None, None
+    for r in rows:
+        if r[2] == "l":
+            run += 1
+            if run == 1:
+                run_start = r[0]["ts"]
+            if run > worst_run:
+                worst_run, worst_span = run, (run_start, r[0]["ts"])
+        else:
+            run = 0
+    if worst_run:
+        d0, d1 = fmt_ts(worst_span[0]).split(" ")[0], fmt_ts(worst_span[1]).split(" ")[0]
+        now_l = 0
+        for r in reversed(rows):
+            if r[2] != "l":
+                break
+            now_l += 1
+        boxes.append(("🥶 Peor racha", f'{worst_run} derrota{"s" if worst_run != 1 else ""} seguida{"s" if worst_run != 1 else ""}',
+                      d0 + (f" al {d1}" if d1 != d0 else "") + f' · ahora lleva {now_l} derrota{"s" if now_l != 1 else ""}'))
     if s.get("history"):
         top_ts, top = max(s["history"], key=lambda h: (h[1], -h[0]))
         boxes.append(("📈 Su mejor puntaje", f'{round(top)} puntos', f'el {fmt_ts(top_ts).split(" ")[0]} · ahora {s["points"]}'))
