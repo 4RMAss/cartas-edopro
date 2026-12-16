@@ -1,0 +1,20 @@
+--Damage Diet (Anime)
+--Script: 4RMAss · Anime Server by 4RMAss
+local s,id=GetID()
+function s.initial_effect(c)
+	--Este turno, el daño de efectos que recibes se reduce a la mitad
+	local e1=Effect.CreateEffect(c)
+	e1:SetType(EFFECT_TYPE_ACTIVATE)
+	e1:SetCode(EVENT_FREE_CHAIN)
+	e1:SetOperation(function(e,tp)
+		local e1=Effect.CreateEffect(e:GetHandler())
+		e1:SetType(EFFECT_TYPE_FIELD)
+		e1:SetProperty(EFFECT_FLAG_PLAYER_TARGET)
+		e1:SetCode(EFFECT_CHANGE_DAMAGE)
+		e1:SetTargetRange(1,0)
+		e1:SetValue(function(e,re,val,r) if (r&REASON_EFFECT)~=0 then return math.floor(val/2) end return val end)
+		e1:SetReset(RESET_PHASE|PHASE_END)
+		Duel.RegisterEffect(e1,tp)
+	end)
+	c:RegisterEffect(e1)
+end
