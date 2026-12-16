@@ -1,0 +1,20 @@
+--Dododo Bot (Anime)
+--Script: 4RMAss · Anime Server by 4RMAss
+local s,id=GetID()
+function s.initial_effect(c)
+	--No puede ser Invocado de Modo Normal en Ataque boca arriba (sí puede Colocarse)
+	local e1=Effect.CreateEffect(c)
+	e1:SetType(EFFECT_TYPE_SINGLE)
+	e1:SetProperty(EFFECT_FLAG_CANNOT_DISABLE+EFFECT_FLAG_UNCOPYABLE)
+	e1:SetCode(EFFECT_CANNOT_SUMMON)
+	c:RegisterEffect(e1)
+	--Cuando ataca: no puede ser elegido por Magias, Trampas ni efectos de cartas del rival
+	local e2=Effect.CreateEffect(c)
+	e2:SetType(EFFECT_TYPE_SINGLE)
+	e2:SetProperty(EFFECT_FLAG_SINGLE_RANGE)
+	e2:SetRange(LOCATION_MZONE)
+	e2:SetCode(EFFECT_CANNOT_BE_EFFECT_TARGET)
+	e2:SetCondition(function(e) return Duel.GetAttacker()==e:GetHandler() end)
+	e2:SetValue(aux.tgoval)
+	c:RegisterEffect(e2)
+end
