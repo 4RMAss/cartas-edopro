@@ -1,0 +1,20 @@
+--Melomelody the Brass Djinn (Anime)
+--Script: 4RMAss · Anime Server by 4RMAss
+local s,id=GetID()
+function s.initial_effect(c)
+	Xyz.AddProcedure(c,nil,3,2)
+	c:EnableReviveLimit()
+	--Si atacó y el rival controla un Monstruo Xyz al final del Damage Step: quita 1 material; puede atacar otra vez
+	local e1=Effect.CreateEffect(c)
+	e1:SetDescription(aux.Stringid(id,0))
+	e1:SetType(EFFECT_TYPE_SINGLE+EFFECT_TYPE_TRIGGER_O)
+	e1:SetCode(EVENT_DAMAGE_STEP_END)
+	e1:SetCondition(function(e,tp)
+		local c=e:GetHandler()
+		return Duel.GetAttacker()==c and c:CanChainAttack(0)
+			and Duel.IsExistingMatchingCard(function(tc) return tc:IsFaceup() and tc:IsType(TYPE_XYZ) end,tp,0,LOCATION_MZONE,1,nil)
+	end)
+	e1:SetCost(Cost.DetachFromSelf(1))
+	e1:SetOperation(function(e) if e:GetHandler():IsRelateToEffect(e) then Duel.ChainAttack() end end)
+	c:RegisterEffect(e1)
+end

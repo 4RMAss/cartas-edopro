@@ -1,0 +1,30 @@
+--Thousand Crisscross (Anime)
+--Script: 4RMAss · Anime Server by 4RMAss
+local s,id=GetID()
+function s.initial_effect(c)
+	local e0=Effect.CreateEffect(c)
+	e0:SetType(EFFECT_TYPE_ACTIVATE)
+	e0:SetCode(EVENT_FREE_CHAIN)
+	c:RegisterEffect(e0)
+	--Cuando tus LP cambian, pasan a ser 1000; tras usar este efecto 3 veces, se destruye esta carta
+	local e1=Effect.CreateEffect(c)
+	e1:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_CONTINUOUS)
+	e1:SetCode(EVENT_DAMAGE)
+	e1:SetRange(LOCATION_SZONE)
+	e1:SetCondition(function(e,tp,eg,ep) return ep==tp and Duel.GetLP(tp)~=1000 end)
+	e1:SetOperation(s.op)
+	c:RegisterEffect(e1)
+	local e2=e1:Clone()
+	e2:SetCode(EVENT_RECOVER)
+	c:RegisterEffect(e2)
+	local e3=e1:Clone()
+	e3:SetCode(EVENT_PAY_LPCOST)
+	c:RegisterEffect(e3)
+end
+function s.op(e,tp)
+	local c=e:GetHandler()
+	Duel.Hint(HINT_CARD,0,id)
+	Duel.SetLP(tp,1000)
+	c:RegisterFlagEffect(id,RESET_EVENT|RESETS_STANDARD,0,1)
+	if c:GetFlagEffect(id)>=3 then Duel.Destroy(c,REASON_EFFECT) end
+end
