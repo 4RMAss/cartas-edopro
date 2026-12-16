@@ -1,0 +1,36 @@
+--Summoned Skull (Anime)
+--Script: 4RMAss · Anime Server by 4RMAss
+local s,id=GetID()
+function s.initial_effect(c)
+	--Una vez por turno, cuando un "Alpha/Beta/Gamma the Magnet Warrior" o "Valkyrion the Magna Warrior" boca arriba que
+	--controlas declara un ataque: gana el ATK de esta carta + 200 hasta el final del Damage Step; esta carta no puede atacar
+	local e1=Effect.CreateEffect(c)
+	e1:SetDescription(aux.Stringid(id,0))
+	e1:SetCategory(CATEGORY_ATKCHANGE)
+	e1:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_TRIGGER_O)
+	e1:SetCode(EVENT_ATTACK_ANNOUNCE)
+	e1:SetRange(LOCATION_MZONE)
+	e1:SetCountLimit(1)
+	e1:SetCondition(function(e,tp)
+		local a=Duel.GetAttacker()
+		return a:IsControler(tp) and a:IsFaceup() and a:IsCode(99785935,39256679,11549357,75347539)
+	end)
+	e1:SetOperation(function(e,tp)
+		local c=e:GetHandler()
+		local a=Duel.GetAttacker()
+		if not (c:IsRelateToEffect(e) and c:IsFaceup() and a:IsRelateToBattle() and a:IsFaceup()) then return end
+		local e1=Effect.CreateEffect(c)
+		e1:SetType(EFFECT_TYPE_SINGLE)
+		e1:SetCode(EFFECT_UPDATE_ATTACK)
+		e1:SetValue(c:GetAttack()+200)
+		e1:SetReset(RESET_EVENT|RESETS_STANDARD|RESET_PHASE|PHASE_DAMAGE)
+		a:RegisterEffect(e1)
+		local e2=Effect.CreateEffect(c)
+		e2:SetType(EFFECT_TYPE_SINGLE)
+		e2:SetCode(EFFECT_CANNOT_ATTACK)
+		e2:SetReset(RESET_EVENT|RESETS_STANDARD|RESET_PHASE|PHASE_END)
+		c:RegisterEffect(e2)
+	end)
+	c:RegisterEffect(e1)
+end
+s.listed_names={99785935,39256679,11549357,75347539}

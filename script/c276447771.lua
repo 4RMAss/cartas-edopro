@@ -82,7 +82,7 @@ function s.initial_effect(c)
 	e7:SetType(EFFECT_TYPE_SINGLE+EFFECT_TYPE_CONTINUOUS)
 	e7:SetCode(EVENT_LEAVE_FIELD)
 	e7:SetOperation(function(e)
-		if s.sealed(e) then Duel.Win(1-e:GetHandler():GetPreviousControler(),0x60) end
+		if s.sealed(e) then Duel.Win(1-e:GetHandler():GetPreviousControler(),0x62) end
 	end)
 	c:RegisterEffect(e7)
 end

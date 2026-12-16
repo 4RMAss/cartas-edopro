@@ -1,0 +1,28 @@
+--Hero Medal (Anime)
+--Script: 4RMAss · Anime Server by 4RMAss
+local s,id=GetID()
+function s.initial_effect(c)
+	local e0=Effect.CreateEffect(c)
+	e0:SetType(EFFECT_TYPE_ACTIVATE)
+	e0:SetCode(EVENT_FREE_CHAIN)
+	e0:SetCondition(aux.FALSE)
+	c:RegisterEffect(e0)
+	--Cuando es destruida, vuelve al Deck en vez de ir al Cementerio; entonces roba 1 carta
+	local e1=Effect.CreateEffect(c)
+	e1:SetType(EFFECT_TYPE_SINGLE)
+	e1:SetProperty(EFFECT_FLAG_CANNOT_DISABLE+EFFECT_FLAG_UNCOPYABLE)
+	e1:SetCode(EFFECT_TO_GRAVE_REDIRECT)
+	e1:SetCondition(function(e) return e:GetHandler():IsReason(REASON_DESTROY) end)
+	e1:SetValue(LOCATION_DECKSHF)
+	c:RegisterEffect(e1)
+	local e2=Effect.CreateEffect(c)
+	e2:SetDescription(aux.Stringid(id,0))
+	e2:SetCategory(CATEGORY_DRAW)
+	e2:SetType(EFFECT_TYPE_SINGLE+EFFECT_TYPE_TRIGGER_F)
+	e2:SetCode(EVENT_TO_DECK)
+	e2:SetCondition(function(e) return e:GetHandler():IsReason(REASON_DESTROY) end)
+	e2:SetTarget(function(e,tp,eg,ep,ev,re,r,rp,chk) if chk==0 then return true end
+		Duel.SetOperationInfo(0,CATEGORY_DRAW,nil,0,tp,1) end)
+	e2:SetOperation(function(e,tp) Duel.Draw(tp,1,REASON_EFFECT) end)
+	c:RegisterEffect(e2)
+end
