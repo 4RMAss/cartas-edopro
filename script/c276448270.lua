@@ -1,0 +1,37 @@
+--Nightmare Steel Cage (Manga)
+--Script: 4RMAss · Anime Server by 4RMAss
+local s,id=GetID()
+function s.initial_effect(c)
+	--Permanece en el campo durante 3 turnos del rival; mientras esté boca arriba, ningún monstruo puede atacar
+	local e1=Effect.CreateEffect(c)
+	e1:SetType(EFFECT_TYPE_ACTIVATE)
+	e1:SetCode(EVENT_FREE_CHAIN)
+	e1:SetOperation(function(e)
+		local c=e:GetHandler()
+		if c:IsRelateToEffect(e) then c:SetTurnCounter(0) end
+	end)
+	c:RegisterEffect(e1)
+	local e2=Effect.CreateEffect(c)
+	e2:SetType(EFFECT_TYPE_SINGLE)
+	e2:SetCode(EFFECT_REMAIN_FIELD)
+	c:RegisterEffect(e2)
+	local e3=Effect.CreateEffect(c)
+	e3:SetType(EFFECT_TYPE_FIELD)
+	e3:SetCode(EFFECT_CANNOT_ATTACK_ANNOUNCE)
+	e3:SetRange(LOCATION_SZONE)
+	e3:SetTargetRange(LOCATION_MZONE,LOCATION_MZONE)
+	c:RegisterEffect(e3)
+	local e4=Effect.CreateEffect(c)
+	e4:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_CONTINUOUS)
+	e4:SetCode(EVENT_PHASE+PHASE_END)
+	e4:SetRange(LOCATION_SZONE)
+	e4:SetCountLimit(1)
+	e4:SetCondition(function(e,tp) return Duel.IsTurnPlayer(1-tp) end)
+	e4:SetOperation(function(e)
+		local c=e:GetHandler()
+		local ct=c:GetTurnCounter()+1
+		c:SetTurnCounter(ct)
+		if ct>=3 then Duel.Destroy(c,REASON_RULE) end
+	end)
+	c:RegisterEffect(e4)
+end
