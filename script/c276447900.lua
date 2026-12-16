@@ -1,0 +1,37 @@
+--Labyrinth of Kline (Anime)
+--Script: 4RMAss · Anime Server by 4RMAss
+local s,id=GetID()
+function s.initial_effect(c)
+	--Cuando un monstruo del rival declara un ataque: intercambia su ATK y DEF originales hasta la End Phase del siguiente
+	--turno; hasta la End Phase de este turno no recibes daño de batalla y tus monstruos no pueden ser destruidos en batalla
+	local e1=Effect.CreateEffect(c)
+	e1:SetType(EFFECT_TYPE_ACTIVATE)
+	e1:SetCode(EVENT_ATTACK_ANNOUNCE)
+	e1:SetCondition(function(e,tp) return Duel.GetAttacker():IsControler(1-tp) end)
+	e1:SetOperation(function(e,tp)
+		local c=e:GetHandler()
+		local a=Duel.GetAttacker()
+		if a and a:IsRelateToBattle() and a:IsFaceup() then
+			local e1=Effect.CreateEffect(c)
+			e1:SetType(EFFECT_TYPE_SINGLE)
+			e1:SetCode(EFFECT_SWAP_BASE_AD)
+			e1:SetReset(RESET_EVENT|RESETS_STANDARD|RESET_PHASE|PHASE_END,2)
+			a:RegisterEffect(e1)
+		end
+		local e2=Effect.CreateEffect(c)
+		e2:SetType(EFFECT_TYPE_FIELD)
+		e2:SetProperty(EFFECT_FLAG_PLAYER_TARGET)
+		e2:SetCode(EFFECT_AVOID_BATTLE_DAMAGE)
+		e2:SetTargetRange(1,0)
+		e2:SetReset(RESET_PHASE|PHASE_END)
+		Duel.RegisterEffect(e2,tp)
+		local e3=Effect.CreateEffect(c)
+		e3:SetType(EFFECT_TYPE_FIELD)
+		e3:SetCode(EFFECT_INDESTRUCTABLE_BATTLE)
+		e3:SetTargetRange(LOCATION_MZONE,0)
+		e3:SetValue(1)
+		e3:SetReset(RESET_PHASE|PHASE_END)
+		Duel.RegisterEffect(e3,tp)
+	end)
+	c:RegisterEffect(e1)
+end
