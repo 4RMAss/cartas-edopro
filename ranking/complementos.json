@@ -12,6 +12,36 @@
    "carta": "Card from a Different Dimension",
    "personaje": "",
    "efecto": "Si Different Dimension Capsule la destierra boca abajo, igual se activa: en tu siguiente Standby Phase vuelve a tu mano y ambos jugadores roban 2 cartas."
+  },
+  {
+   "id": 511600400,
+   "carta": "The Winged Dragon of Ra (Anime)",
+   "personaje": "Yugi, Atem, Marik, Yami Marik",
+   "efecto": "Tiene sus formas: esfera al invocarlo por tributo (o si lo invoca alguien que no puede usarlo), forma principal al activar «Change to its original form» y fénix al usar Point-to-Point Transfer o Immortal Phoenix. Solo pueden usar sus efectos los jugadores que tenían una Bestia Divina en su Deck."
+  },
+  {
+   "id": 511001141,
+   "carta": "Silent Magician LV0",
+   "personaje": "Yugi",
+   "efecto": "Cambia a su imagen crecida cuando su efecto le sube el ATK a 2500 o más (vuelve a la normal al dejar el campo)."
+  },
+  {
+   "id": 511001137,
+   "carta": "Silent Swordsman LV0",
+   "personaje": "Yugi",
+   "efecto": "Cambia de imagen cada 1000 de ATK que gana por su efecto (hasta +4000); vuelve a la normal al dejar el campo o al quedar boca abajo."
+  },
+  {
+   "id": 511001561,
+   "carta": "Nightmare Tri-Mirror",
+   "personaje": "Mai, Curse of Fiend",
+   "efecto": "Se puede activar aunque no tengas zonas para todos los Tokens (invoca los que quepan), elige como objetivo al monstruo a copiar, y los Copy Tokens solo no pueden atacar el turno en que se invocan."
+  },
+  {
+   "id": 511027670,
+   "carta": "Mirror Imagine Reflector 1",
+   "personaje": "Isaac",
+   "efecto": "Tiene su efecto: si es elegido como objetivo de un ataque, puedes ofrecerlo como Tributo; el atacante tiene sus efectos negados y pierde 1000 ATK hasta el final de la Battle Phase, luego Invocas de Modo Especial 1 «Mirror Imagine Reflector 2» de tu Deck en Ataque y el ataque cambia a él."
   }
  ]
 }
