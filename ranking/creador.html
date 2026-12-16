@@ -945,7 +945,22 @@ const OCG1_ART = { x: 146, y: 338, w: 707, h: 780 };
 function tplLayoutFor(fr, pend) {
   if (state.mode !== 'anime' || typeof TPL === 'undefined') return 'tcg';
   const slot = pend ? (fr === 'normal' ? 'f_pend_normal' : 'f_pend_effect') : 'f_' + fr;
-  return TPL.img[slot] && (state.tplLay || {})[slot] === 'ocg1' ? 'ocg1' : 'tcg';
+  const lay = (state.tplLay || {})[slot];
+  return TPL.img[slot] && (lay === 'ocg1' || lay === 'dm') ? lay : 'tcg';
+}
+// classic anime frame (Duel Monsters): the template already has the bluish border, the empty «[  ]» and «ATK/  DEF/»
+// printed; measured on a 421×614 template. Detects it by the dark «ATK/» and «DEF/» letters at the bottom of the text box.
+const DM_DET = new WeakMap();
+function tplIsDm(T) {
+  if (!T) return false;
+  if (DM_DET.has(T)) return DM_DET.get(T);
+  let v = false;
+  try {
+    const c = document.createElement('canvas'); c.width = 421; c.height = 614; const g = c.getContext('2d'); g.drawImage(T, 0, 0, 421, 614);
+    const dark = (x, y, w, h) => { const q = g.getImageData(x, y, w, h).data; let n = 0; for (let i = 0; i < q.length; i += 4) if (Math.max(q[i], q[i + 1], q[i + 2]) < 95 && q[i + 3] > 200) n++; return n; };
+    v = dark(226, 565, 38, 12) > 25 && dark(315, 565, 36, 12) > 25 && dark(28, 466, 8, 14) > 6;
+  } catch (e) {}
+  DM_DET.set(T, v); return v;
 }
 const HOLE = new WeakMap();
 function tplHasHole(T) { // is the art window transparent?
@@ -1051,10 +1066,11 @@ function drawAnimeCard(ctx, S, opts) {
   const pend = state.pend && !st, link = fr === 'link', xyz = fr === 'xyz';
   const lightText = xyz ? '#f2f2f2' : '#111';
   const BX = 35, BY = 35, BW = 930, BH = 1386; // card body inside the cloudy border
-  const T = tplFrame(fr, pend);
+  const T = tplFrame(fr, pend), dm = !!T && tplLayoutFor(fr, pend) === 'dm';
   if (T && tplLayoutFor(fr, pend) === 'ocg1') { drawOcg1(ctx, S, opts, T, fr); return; }
   if (T) {
-    if (state.tplBleed) { ctx.drawImage(T, 0, 0, W, H); ctx.transform(W / BW, 0, 0, H / BH, -BX * W / BW, -BY * H / BH); }
+    if (dm) ctx.drawImage(T, 0, 0, W, H); // it already has the border: drawn as is, nothing stretched
+    else if (state.tplBleed) { ctx.drawImage(T, 0, 0, W, H); ctx.transform(W / BW, 0, 0, H / BH, -BX * W / BW, -BY * H / BH); }
     else {
       clouds(ctx, 0, 0, W, H, { b: '#30344a', h: '#8d92ae', l: '#0e1121' }, 3, 120, .6);
       ctx.save(); ctx.shadowColor = 'rgba(2,3,12,.95)'; ctx.shadowBlur = 22; ctx.drawImage(T, BX, BY, BW, BH); ctx.restore();
@@ -1157,28 +1173,37 @@ function drawAnimeCard(ctx, S, opts) {
     paragraph(ctx, text || (state.cardLang === 'es' ? 'Aquí va el texto de la carta.' : 'Card text goes here.'), { x: 80, y: 1090, w: 840, h: 270 },
       { size: TPL.font.body ? 27.4 : 29.8, min: 12, k: K_BODY, weight: 600, color: text ? '#111' : 'rgba(20,20,20,.4)' });
   } else {
-    const ty = pend ? 1138 : 1129.5;
-    ctx.fillStyle = '#111'; txt(ctx, typeTokens(), 82, ty + 1, `${TPL.font.small ? '400 41.6px' : '800 50px'} ${F_TYPE}`, K_TYPE, 'left', 838);
-    const sepY = pend ? 1322 : 1320;
+    const ty = dm ? 1140 : pend ? 1138 : 1129.5;
+    ctx.fillStyle = '#111';
+    // classic frame: only the type goes inside the printed «[  ]»
+    if (dm) txt(ctx, typeTokens().slice(1, -1), 90, 1135, `${TPL.font.small ? '400 36px' : '700 40px'} ${F_TYPE}`, K_TYPE, 'left', 335);
+    else txt(ctx, typeTokens(), 82, ty + 1, `${TPL.font.small ? '400 41.6px' : '800 50px'} ${F_TYPE}`, K_TYPE, 'left', 838);
+    const sepY = dm ? 1322 : pend ? 1322 : 1320;
     paragraph(ctx, text, { x: 80, y: ty + 5, w: 840, h: sepY - ty - 12 }, { size: fr === 'normal' && !pend ? (TPL.font.italic ? 30 : 33) : (TPL.font.body ? 27.4 : 29.8), min: 11, k: fr === 'normal' && !pend && TPL.font.italic ? 1 : K_BODY, italic: fr === 'normal' && !pend, fam: fr === 'normal' && !pend ? F_ITALIC : F_BODY, weight: fr === 'normal' ? 500 : 600, color: '#111' });
-    ctx.fillStyle = '#111'; ctx.fillRect(80, sepY, 840, 3);
+    if (!dm) { ctx.fillStyle = '#111'; ctx.fillRect(80, sepY, 840, 3); }
     const by = pend ? 1356 : 1359, af = `${TPL.font.small ? '400 39px' : '800 41.4px'} ${F_TYPE}`, nf = `${TPL.font.small ? '400 39px' : '700 40px'} ${F_NUM}`, ak = TPL.font.small ? .87 : 1, nk = TPL.font.small ? .87 : .95;
     // fixed slots like printed cards: label left, value right-aligned (lining figures)
     ctx.font = nf; const digW = ctx.measureText('0000').width * nk;
     const slot = (label, val, xr) => { ctx.font = af; const lw = ctx.measureText(label).width * ak; txt(ctx, label, xr - digW - lw - 2, by, af, ak); txt(ctx, String(val || '0'), xr, by, nf, nk, 'right'); };
-    slot('ATK/', state.atk, 714);
-    if (link) { ctx.fillStyle = '#111'; const lf2 = `400 33px ${F_LINK}`; ctx.font = lf2; const lk = 173 / ctx.measureText('LINK-4').width; txt(ctx, `LINK-${linkCount()}`, 920, by, lf2, lk, 'right'); }
-    else slot('DEF/', state.def, 920);
+    if (dm) { // the line and «ATK/  DEF/» are printed on the template: only the numbers go after each slash
+      txt(ctx, String(state.atk || '0'), 632, 1368, nf, nk);
+      if (!link) txt(ctx, String(state.def || '0'), 836, 1368, nf, nk);
+    } else {
+      slot('ATK/', state.atk, 714);
+      if (link) { ctx.fillStyle = '#111'; const lf2 = `400 33px ${F_LINK}`; ctx.font = lf2; const lk = 173 / ctx.measureText('LINK-4').width; txt(ctx, `LINK-${linkCount()}`, 920, by, lf2, lk, 'right'); }
+      else slot('DEF/', state.def, 920);
+    }
     if (pend && state.setCode) txt(ctx, state.setCode, 84, by, `${(TPL.font.serial ? '400 28.6px' : '500 30px')} ${F_SMALL}`, TPL.font.serial ? .94 : .91, 'left');
   }
 
   // bottom line: passcode, edition, right-hand note
   ctx.fillStyle = lightText;
   let bx = 45;
-  if (state.showPass && state.cardId) bx += txt(ctx, state.cardId, bx, 1413, `${TPL.font.serial ? '400 29px' : '500 33px'} ${F_SMALL}`, TPL.font.serial ? .93 : .95) + 22;
-  if (state.edition === '1st') { const ef = TPL.font.serial ? '400 29px' : '700 33px'; bx += txt(ctx, '1', bx, 1413, `${ef} ${F_SMALL}`, .95); bx += txt(ctx, 'st', bx, 1400, `${TPL.font.serial ? '400 16px' : '700 18px'} ${F_SMALL}`, .95) + 6; txt(ctx, 'Edition', bx, 1413, `${ef} ${F_SMALL}`, .95); }
-  else if (state.edition === 'limited') txt(ctx, 'LIMITED EDITION', bx, 1413, `${TPL.font.serial ? '400 27px' : '600 30px'} ${F_SMALL}`, .9);
-  if (state.footRight) txt(ctx, state.footRight, 900, 1413, `${TPL.font.serial ? '400 20px' : '500 22px'} ${F_SMALL}`, .95, 'right', 520);
+  const fy = dm ? 1422 : 1413; // classic frame: its text box reaches a little lower
+  if (state.showPass && state.cardId) bx += txt(ctx, state.cardId, bx, fy, `${TPL.font.serial ? '400 29px' : '500 33px'} ${F_SMALL}`, TPL.font.serial ? .93 : .95) + 22;
+  if (state.edition === '1st') { const ef = TPL.font.serial ? '400 29px' : '700 33px'; bx += txt(ctx, '1', bx, fy, `${ef} ${F_SMALL}`, .95); bx += txt(ctx, 'st', bx, fy - 13, `${TPL.font.serial ? '400 16px' : '700 18px'} ${F_SMALL}`, .95) + 6; txt(ctx, 'Edition', bx, fy, `${ef} ${F_SMALL}`, .95); }
+  else if (state.edition === 'limited') txt(ctx, 'LIMITED EDITION', bx, fy, `${TPL.font.serial ? '400 27px' : '600 30px'} ${F_SMALL}`, .9);
+  if (state.footRight) txt(ctx, state.footRight, 900, fy, `${TPL.font.serial ? '400 20px' : '500 22px'} ${F_SMALL}`, .95, 'right', 520);
 }
 
 /* ---------- manga spell / trap: small-caps title, framed art, plain text ---------- */
@@ -3046,7 +3071,7 @@ async function loadTplFiles(list) {
       const slot = guessSlot(name, w);
       if (!slot) { if (!/matrix.*caps\s*2/i.test(name)) skipped.push(name); continue; }
       await setSlot(slot, blob, name); ok++;
-      if (slot.startsWith('f_')) { const lay = /japon|antig|ocg|kougeki|攻/i.test(norm(name)) ? 'ocg1' : 'tcg'; if (((state.tplLay || {})[slot] || 'tcg') !== lay) state.tplLay = Object.assign({}, state.tplLay, { [slot]: lay }); }
+      if (slot.startsWith('f_')) { const lay = /japon|antig|ocg|kougeki|攻/i.test(norm(name)) ? 'ocg1' : tplIsDm(TPL.img[slot]) ? 'dm' : 'tcg'; if (((state.tplLay || {})[slot] || 'tcg') !== lay) state.tplLay = Object.assign({}, state.tplLay, { [slot]: lay }); }
     } catch (e) { skipped.push(name); }
   }
   renderTplUI(); render();
@@ -3065,13 +3090,15 @@ function renderTplUI() {
     const row = document.createElement('div'); row.className = 'trow';
     const id = 'ts_' + slot.replace(/[^a-z_]/gi, '_');
     const inp = document.createElement('input'); inp.type = 'file'; inp.id = id; inp.hidden = true; inp.accept = slot.startsWith('font:') ? '.ttf,.otf,.woff,.woff2' : 'image/*';
-    inp.addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { await setSlot(slot, f, f.name); renderTplUI(); render(); tplNote(`${label}: ${f.name}`); } catch (err) { tplNote(`No se pudo usar ${f.name}: ${err.message || err}`, true); } });
+    inp.addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { await setSlot(slot, f, f.name);
+      if (slot.startsWith('f_')) { const lay = /japon|antig|ocg|kougeki|攻/i.test(norm(f.name)) ? 'ocg1' : tplIsDm(TPL.img[slot]) ? 'dm' : 'tcg'; state.tplLay = Object.assign({}, state.tplLay, { [slot]: lay }); persist(); }
+      renderTplUI(); render(); tplNote(`${label}: ${f.name}`); } catch (err) { tplNote(`No se pudo usar ${f.name}: ${err.message || err}`, true); } });
     const pick = document.createElement('label'); pick.className = 'btn mini'; pick.htmlFor = id; pick.textContent = 'Elegir';
     row.append(pick, inp);
     if (has) { const x = document.createElement('button'); x.type = 'button'; x.className = 'mini'; x.textContent = 'Quitar'; x.addEventListener('click', () => clearSlot(slot)); row.append(x); }
     if (slot.startsWith('f_')) {
       const sel = document.createElement('select'); sel.id = 'tl_' + slot; sel.setAttribute('aria-label', 'Diseño de ' + label);
-      sel.innerHTML = '<option value="tcg">Diseño: Moderno (TCG)</option><option value="ocg1">Diseño: Japonés antiguo (攻/守)</option>';
+      sel.innerHTML = '<option value="tcg">Diseño: Moderno (TCG)</option><option value="dm">Diseño: Anime clásico ([ ] y ATK/ DEF/ ya impresos)</option><option value="ocg1">Diseño: Japonés antiguo (攻/守)</option>';
       sel.value = (state.tplLay || {})[slot] || 'tcg'; sel.style.fontSize = '.72rem'; sel.style.padding = '4px 6px';
       sel.addEventListener('change', e => update({ tplLay: Object.assign({}, state.tplLay, { [slot]: e.target.value }) }));
       d.append(th, lb, fn, sel, row);
