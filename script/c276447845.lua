@@ -1,0 +1,31 @@
+--Mask of the Accursed (Anime)
+--Script: 4RMAss · Anime Server by 4RMAss
+local s,id=GetID()
+function s.initial_effect(c)
+	aux.AddEquipProcedure(c)
+	--El monstruo equipado no puede atacar ni ser elegido como objetivo de un ataque (no impide los ataques directos)
+	local e1=Effect.CreateEffect(c)
+	e1:SetType(EFFECT_TYPE_EQUIP)
+	e1:SetCode(EFFECT_CANNOT_ATTACK)
+	c:RegisterEffect(e1)
+	local e2=e1:Clone()
+	e2:SetCode(EFFECT_IGNORE_BATTLE_TARGET)
+	e2:SetValue(1)
+	c:RegisterEffect(e2)
+	--Su controlador recibe 500 de daño en cada una de sus Standby Phases
+	local e3=Effect.CreateEffect(c)
+	e3:SetDescription(aux.Stringid(id,0))
+	e3:SetCategory(CATEGORY_DAMAGE)
+	e3:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_TRIGGER_F)
+	e3:SetCode(EVENT_PHASE+PHASE_STANDBY)
+	e3:SetRange(LOCATION_SZONE)
+	e3:SetCountLimit(1)
+	e3:SetCondition(function(e) local ec=e:GetHandler():GetEquipTarget() return ec and Duel.IsTurnPlayer(ec:GetControler()) end)
+	e3:SetTarget(function(e,tp,eg,ep,ev,re,r,rp,chk) if chk==0 then return true end
+		Duel.SetOperationInfo(0,CATEGORY_DAMAGE,nil,0,e:GetHandler():GetEquipTarget():GetControler(),500) end)
+	e3:SetOperation(function(e)
+		local ec=e:GetHandler():GetEquipTarget()
+		if ec then Duel.Damage(ec:GetControler(),500,REASON_EFFECT) end
+	end)
+	c:RegisterEffect(e3)
+end
