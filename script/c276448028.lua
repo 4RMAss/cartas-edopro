@@ -1,0 +1,35 @@
+--Vice Berserker (Anime)
+--Script: 4RMAss · Anime Server by 4RMAss
+local s,id=GetID()
+function s.initial_effect(c)
+	--Si es mandado al Cementerio para una Invocación por Sincronía: recibes 2000 de daño y ese Monstruo de Sincronía gana
+	--2000 ATK; solo puede elegir monstruos boca arriba en Ataque como objetivo de sus ataques
+	local e1=Effect.CreateEffect(c)
+	e1:SetDescription(aux.Stringid(id,0))
+	e1:SetCategory(CATEGORY_DAMAGE+CATEGORY_ATKCHANGE)
+	e1:SetType(EFFECT_TYPE_SINGLE+EFFECT_TYPE_TRIGGER_F)
+	e1:SetCode(EVENT_BE_MATERIAL)
+	e1:SetProperty(EFFECT_FLAG_DELAY)
+	e1:SetCondition(function(e,tp,eg,ep,ev,re,r) return r==REASON_SYNCHRO end)
+	e1:SetTarget(function(e,tp,eg,ep,ev,re,r,rp,chk) if chk==0 then return true end
+		Duel.SetOperationInfo(0,CATEGORY_DAMAGE,nil,0,tp,2000) end)
+	e1:SetOperation(function(e,tp)
+		local c=e:GetHandler()
+		Duel.Damage(tp,2000,REASON_EFFECT)
+		local rc=c:GetReasonCard()
+		if not (rc and rc:IsFaceup() and rc:IsLocation(LOCATION_MZONE)) then return end
+		local e1=Effect.CreateEffect(c)
+		e1:SetType(EFFECT_TYPE_SINGLE)
+		e1:SetCode(EFFECT_UPDATE_ATTACK)
+		e1:SetValue(2000)
+		e1:SetReset(RESET_EVENT|RESETS_STANDARD)
+		rc:RegisterEffect(e1)
+		local e2=Effect.CreateEffect(c)
+		e2:SetType(EFFECT_TYPE_SINGLE)
+		e2:SetCode(EFFECT_CANNOT_SELECT_BATTLE_TARGET)
+		e2:SetValue(function(e,bc) return not (bc:IsFaceup() and bc:IsAttackPos()) end)
+		e2:SetReset(RESET_EVENT|RESETS_STANDARD)
+		rc:RegisterEffect(e2)
+	end)
+	c:RegisterEffect(e1)
+end
