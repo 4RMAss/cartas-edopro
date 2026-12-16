@@ -1,0 +1,52 @@
+--The Big Saturn (Manga)
+--Script: 4RMAss · Anime Server by 4RMAss
+local s,id=GetID()
+function s.initial_effect(c)
+	--Descarta 1 carta: paga 1000 LP y, si lo haces, gana 1000 ATK
+	local e1=Effect.CreateEffect(c)
+	e1:SetDescription(aux.Stringid(id,0))
+	e1:SetCategory(CATEGORY_ATKCHANGE)
+	e1:SetType(EFFECT_TYPE_IGNITION)
+	e1:SetRange(LOCATION_MZONE)
+	e1:SetCost(function(e,tp,eg,ep,ev,re,r,rp,chk)
+		if chk==0 then return Duel.IsExistingMatchingCard(Card.IsDiscardable,tp,LOCATION_HAND,0,1,nil) end
+		Duel.DiscardHand(tp,Card.IsDiscardable,1,1,REASON_COST|REASON_DISCARD)
+	end)
+	e1:SetTarget(function(e,tp,eg,ep,ev,re,r,rp,chk) if chk==0 then return Duel.CheckLPCost(tp,1000) end end)
+	e1:SetOperation(function(e,tp)
+		local c=e:GetHandler()
+		if not Duel.CheckLPCost(tp,1000) then return end
+		Duel.PayLPCost(tp,1000)
+		if c:IsRelateToEffect(e) and c:IsFaceup() then
+			local e1=Effect.CreateEffect(c)
+			e1:SetType(EFFECT_TYPE_SINGLE)
+			e1:SetCode(EFFECT_UPDATE_ATTACK)
+			e1:SetValue(1000)
+			e1:SetReset(RESET_EVENT|RESETS_STANDARD)
+			c:RegisterEffect(e1)
+		end
+	end)
+	c:RegisterEffect(e1)
+	--Si es mandado al Cementerio por un efecto del rival: ambos jugadores reciben daño igual a su ATK
+	local e2=Effect.CreateEffect(c)
+	e2:SetDescription(aux.Stringid(id,1))
+	e2:SetCategory(CATEGORY_DAMAGE)
+	e2:SetType(EFFECT_TYPE_SINGLE+EFFECT_TYPE_TRIGGER_F)
+	e2:SetCode(EVENT_TO_GRAVE)
+	e2:SetCondition(function(e,tp,eg,ep,ev,re,r,rp)
+		return (r&REASON_EFFECT)~=0 and rp==1-e:GetHandler():GetPreviousControler()
+	end)
+	e2:SetTarget(function(e,tp,eg,ep,ev,re,r,rp,chk) if chk==0 then return true end
+		local c=e:GetHandler()
+		local atk=c:IsPreviousLocation(LOCATION_MZONE) and c:GetPreviousAttackOnField() or c:GetAttack()
+		e:SetLabel(math.max(atk,0))
+		Duel.SetOperationInfo(0,CATEGORY_DAMAGE,nil,0,PLAYER_ALL,e:GetLabel())
+	end)
+	e2:SetOperation(function(e,tp)
+		local d=e:GetLabel()
+		Duel.Damage(tp,d,REASON_EFFECT,true)
+		Duel.Damage(1-tp,d,REASON_EFFECT,true)
+		Duel.RDComplete()
+	end)
+	c:RegisterEffect(e2)
+end
