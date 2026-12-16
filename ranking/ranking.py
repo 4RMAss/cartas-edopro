@@ -65,7 +65,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.51"
+VERSION = "3.52"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -1595,7 +1595,9 @@ def stats(duels, start=None, end=None):
             pp = sum(player_pts(k) for k in keys[s]) / len(keys[s])
             cstr.append(cp)
             strength.append(pp + (cp - START_PLAYER))
-        delta = k_factor * (r0 - expected(strength[0], strength[1]))
+        e0 = expected(strength[0], strength[1])  # probabilidad de ganar del lado 0 antes del duelo
+        d["exp"] = [e0, 1 - e0]
+        delta = k_factor * (r0 - e0)
         d["delta"] = [round(delta), -round(delta)]
         cdelta = k_factor * (r0 - expected(cstr[0], cstr[1]))
         same = set(c for c in side_chars[0] if c) == set(c for c in side_chars[1] if c)
@@ -2171,6 +2173,11 @@ padding-top:8px;font-size:1.7rem;font-weight:900;box-shadow:inset 0 -6px 0 rgba(
 .stairs .p3 .step{height:60px;background:linear-gradient(#efb27a,#94592a);color:#3a2210}
 .stairs .p1 .who{color:#ffe9a8;font-size:1.02rem}
 .how{font-size:.84rem;color:#c9d3f2;margin-top:3px}.how.chk{color:#ffb3b3}
+.hlgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin:8px 0 12px}
+.hlbox{background:#171c2e;border:1px solid #2a3150;border-radius:10px;padding:8px 10px;font-size:.85rem}
+.hlbox .k{color:#ffd56b;font-weight:700}.hlbox .v{display:block;font-size:1.25rem;font-weight:800;margin:2px 0;color:#e8ecf5}
+.hlbox small{color:#8d96ad}.hlduel h3{margin:0 0 4px;font-size:1rem;color:#ffd56b}.hlduel .ctx{font-size:.85rem;color:#c9d3f2;margin:3px 0 6px}
+.hlduel .big{color:#7ee2a1;font-weight:800}.hlduel .bad{color:#ff8a8a;font-weight:800}
 form.sign{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}form.sign input{flex:1;min-width:150px;background:#0f1320;
 color:#e8ecf5;border:1px solid #3c4878;border-radius:7px;padding:7px}
 """
@@ -3477,6 +3484,157 @@ def chart_svg(history):
             f'<polyline points="{line}" fill="none" stroke="#9fb3ff" stroke-width="2.5"/>{dots}</svg>')
 
 
+def player_highlights_html(name, mine, s, duels, period):
+    """Destacados del jugador en la temporada elegida: duelo sorpresa, el que más puntos le dio, la derrota que
+    más le quitó, victoria más rápida, mejor racha, mejor puntaje, matches y rivales."""
+    me = name.lower()
+    rows = []  # (duelo, lado del jugador, resultado, puntos, probabilidad de ganar)
+    for d in sorted(mine, key=lambda d: d["ts"]):
+        side = next((x for x in (0, 1) if me in {n.lower() for n in d["team" + str(x)]}), None)
+        if side is None:
+            continue
+        res = "d" if d["final"] == 2 else ("w" if d["final"] == side else "l")
+        rows.append((d, side, res, (d.get("delta") or [0, 0])[side], (d.get("exp") or [None, None])[side]))
+    if not rows:
+        return '<h2>✨ Destacados</h2><p class="sub">Todavía no hay duelos en esta temporada.</p>'
+    by_file = {d["file"]: d for d in duels}
+
+    def match_score(m):
+        """Victorias del jugador y de su rival en todo el match (solo duelos que cuentan)."""
+        w = l = 0
+        for f in m["files"]:
+            x = by_file.get(f)
+            if not x or not valid_duel(x) or x["final"] not in (0, 1):
+                continue
+            sd = next((k for k in (0, 1) if me in {n.lower() for n in x["team" + str(k)]}), None)
+            if sd is None:
+                continue
+            if x["final"] == sd:
+                w += 1
+            else:
+                l += 1
+        return w, l
+
+    def context(d):
+        t = d.get("tour")
+        if t:
+            ph = f' · {html.escape(d["phase"])}' if d.get("phase") else ""
+            out = f'🏆 En el torneo <a href="/torneo{q(id=t["id"])}">{html.escape(t["name"])}</a>{ph}'
+        else:
+            out = "🎮 Duelo casual"
+        m = d.get("match")
+        if m:
+            w, l = match_score(m)
+            if m["done"]:
+                how = "lo ganó" if w > l else ("lo perdió" if l > w else "quedó empatado")
+                out += (f' · Match al mejor de {m["best_of"]}: terminó <b>{w}-{l}</b> ({how}); '
+                        f'fue el duelo {m["n"]} de {m["of"]}')
+            else:
+                out += f' · Match al mejor de {m["best_of"]} en curso: va <b>{w}-{l}</b>'
+        else:
+            out += " · Duelo suelto (no fue parte de un match)"
+        return out
+
+    def card(title, stat, r):
+        d = r[0]
+        return (f'<div class="duel hlduel"><h3>{title}</h3><div>{stat}</div><div class="ctx">{context(d)}</div>'
+                f'{duel_line(d, period)}</div>')
+
+    def chance(r):
+        return f'{max(1, round(100 * r[4]))} %'
+
+    wins = [r for r in rows if r[2] == "w"]
+    losses = [r for r in rows if r[2] == "l"]
+    cards = []
+    surprise = min((r for r in wins if r[4] is not None and r[4] < 0.5), key=lambda r: (r[4], -r[3]), default=None)
+    most = max((r for r in wins if r[3] > 0), key=lambda r: (r[3], -r[0]["ts"]), default=None)
+    if surprise and most and surprise[0] is most[0]:
+        cards.append(card("🎯💰 Su duelo sorpresa (y el que más puntos le dio)",
+                          f'Ganó teniendo solo un <b>{chance(surprise)}</b> de probabilidad de ganar · '
+                          f'<span class="big">+{surprise[3]} puntos</span>', surprise))
+    else:
+        if surprise:
+            cards.append(card("🎯 Su duelo sorpresa",
+                              f'Ganó teniendo solo un <b>{chance(surprise)}</b> de probabilidad de ganar · '
+                              f'<span class="big">+{surprise[3]} puntos</span>', surprise))
+        if most:
+            cards.append(card("💰 El duelo que más puntos le dio",
+                              f'<span class="big">+{most[3]} puntos</span>'
+                              + (f' · tenía un {chance(most)} de probabilidad de ganar' if most[4] is not None else ""),
+                              most))
+    if not surprise and wins:
+        cards.append('<p class="sub">🎯 Duelo sorpresa: todavía no le ganó a nadie siendo el menos favorito.</p>')
+    worst = min((r for r in losses if r[3] < 0), key=lambda r: (r[3], -r[0]["ts"]), default=None)
+    if worst:
+        cards.append(card("💔 La derrota que más puntos le quitó",
+                          f'<span class="bad">{worst[3]} puntos</span>'
+                          + (f' · tenía un {chance(worst)} de probabilidad de ganar' if worst[4] is not None else ""),
+                          worst))
+    fast = min((r for r in wins if (r[0].get("turns") or 0) > 0), key=lambda r: (r[0]["turns"], r[0]["ts"]), default=None)
+    if fast:
+        cards.append(card("⚡ Su victoria más rápida", f'Ganó en <b>{fast[0]["turns"]} turnos</b>', fast))
+
+    # cuadritos con números
+    boxes = []
+    best_run, run, run_start, best_span = 0, 0, None, None
+    for r in rows:
+        if r[2] == "w":
+            run += 1
+            if run == 1:
+                run_start = r[0]["ts"]
+            if run > best_run:
+                best_run, best_span = run, (run_start, r[0]["ts"])
+        else:
+            run = 0
+    if best_run:
+        d0, d1 = fmt_ts(best_span[0]).split(" ")[0], fmt_ts(best_span[1]).split(" ")[0]
+        when = d0 + (f" al {d1}" if d1 != d0 else "")
+        boxes.append(("🔥 Mejor racha", f'{best_run} victoria{"s" if best_run != 1 else ""} seguida{"s" if best_run != 1 else ""}',
+                      f'{when} · ahora lleva {s["streak"]}'))
+    if s.get("history"):
+        top_ts, top = max(s["history"], key=lambda h: (h[1], -h[0]))
+        boxes.append(("📈 Su mejor puntaje", f'{round(top)} puntos', f'el {fmt_ts(top_ts).split(" ")[0]} · ahora {s["points"]}'))
+    seen, mw, ml, md = set(), 0, 0, 0
+    for r in rows:
+        m = r[0].get("match")
+        if not m or not m["done"] or m["id"] in seen:
+            continue
+        seen.add(m["id"])
+        w, l = match_score(m)
+        if w > l:
+            mw += 1
+        elif l > w:
+            ml += 1
+        else:
+            md += 1
+    if seen:
+        boxes.append(("🤝 Matches", f'{mw} ganado{"s" if mw != 1 else ""} · {ml} perdido{"s" if ml != 1 else ""}',
+                      f'de {len(seen)} match{"es" if len(seen) != 1 else ""} terminado{"s" if len(seen) != 1 else ""}'
+                      + (f' ({md} empatado{"s" if md != 1 else ""})' if md else "")))
+    tw = sum(1 for r in wins if r[0].get("tour"))
+    tt = sum(1 for r in rows if r[0].get("tour"))
+    if tt:
+        cas = len(rows) - tt
+        boxes.append(("🏆 En torneos", f'{tw} de {tt} ganados', f'{round(100 * tw / tt)}%'
+                      + (f' · casuales: {len(wins) - tw} de {cas} ganados' if cas else "")))
+    vs = {}
+    for d, side, res, _pts, _e in rows:
+        rival = " y ".join(d["team" + str(1 - side)])
+        v = vs.setdefault(rival.lower(), {"name": rival, "w": 0, "l": 0})
+        if res in ("w", "l"):
+            v[res] += 1
+    nemesis = max((v for v in vs.values() if v["l"] >= 2), key=lambda v: (v["l"] - v["w"], v["l"]), default=None)
+    victim = max((v for v in vs.values() if v["w"] >= 2), key=lambda v: (v["w"] - v["l"], v["w"]), default=None)
+    if nemesis and nemesis["l"] > nemesis["w"]:
+        boxes.append(("😈 Su bestia negra", html.escape(nemesis["name"]), f'le ganó {nemesis["l"]} de {nemesis["w"] + nemesis["l"]}'))
+    if victim and victim["w"] > victim["l"]:
+        boxes.append(("😎 Su víctima favorita", html.escape(victim["name"]), f'le ganó {victim["w"]} de {victim["w"] + victim["l"]}'))
+    grid = ('<div class="hlgrid">' + "".join(f'<div class="hlbox"><span class="k">{k}</span><span class="v">{v}</span>'
+                                             f'<small>{html.escape(sm)}</small></div>' for k, v, sm in boxes) + "</div>") if boxes else ""
+    return (f'<h2>✨ Destacados</h2><p class="sub">De la temporada elegida arriba. La probabilidad de ganar sale de los '
+            f'puntos de cada jugador y la fuerza (tier) de sus personajes antes del duelo.</p>{grid}{"".join(cards)}')
+
+
 def render_player(params):
     name = canon((params.get("n") or [""])[0].strip(), alias_map())
     key = period_key((params.get("t") or [""])[0])
@@ -3515,7 +3673,7 @@ def render_player(params):
     rrow = "".join(f'<tr><td class="n">{player_link(n, key)}</td><td>{w}</td><td>{l}</td><td>{e}</td></tr>'
                    for n, w, l, e in rivals) or '<tr><td colspan="4" class="muted">—</td></tr>'
     dlist = "".join(f'<div class="duel">{duel_line(d, key)}</div>' for d in sorted(mine, key=lambda d: -d["ts"]))
-    secs = [("p-resumen", "📊 Resumen"), ("p-torneos", "🏆 Torneos"), ("p-personajes", "🎭 Personajes"),
+    secs = [("p-resumen", "📊 Resumen"), ("p-destacados", "✨ Destacados"), ("p-torneos", "🏆 Torneos"), ("p-personajes", "🎭 Personajes"),
             ("p-rivales", "⚔️ Rivales"), ("p-duelos", f"📜 Duelos ({len(mine)})")]
     nav = '<nav class="adm-tabs">' + "".join(f'<a href="#{i}">{html.escape(t_)}</a>' for i, t_ in secs) + "</nav>"
     badges = (('<div class="badges">' + "".join(f'<div class="badge">{x[1]} {html.escape(x[2])}<small>{html.escape(x[3])}</small></div>'
@@ -3527,6 +3685,7 @@ def render_player(params):
 {nav}
 <section class="adm-sec" id="p-resumen"><h2>Logros</h2>{badges}
 <h2>Puntos después de cada duelo</h2>{chart_svg(s["history"])}</section>
+<section class="adm-sec" id="p-destacados">{player_highlights_html(name, mine, s, duels, key)}</section>
 <section class="adm-sec" id="p-torneos">{player_tours_html(name, all_tours, duels)}</section>
 <section class="adm-sec" id="p-personajes"><h2>Personajes que usa</h2>
 <table><tr><th>Personaje</th><th>Duelos</th><th>V</th><th>D</th><th>E</th><th>%</th></tr>{crow}</table></section>
