@@ -1,0 +1,43 @@
+--Rocket Warrior (Manga)
+--Script: 4RMAss · Anime Server by 4RMAss
+local s,id=GetID()
+function s.initial_effect(c)
+	--Cuando declara un ataque: puedes hacer que no sea destruida en esa batalla y que no recibas daño de batalla de ella;
+	--después del cálculo de daño, el objetivo del ataque pierde ATK igual al ATK actual de esta carta
+	local e1=Effect.CreateEffect(c)
+	e1:SetDescription(aux.Stringid(id,0))
+	e1:SetType(EFFECT_TYPE_SINGLE+EFFECT_TYPE_TRIGGER_O)
+	e1:SetCode(EVENT_ATTACK_ANNOUNCE)
+	e1:SetOperation(function(e,tp)
+		local c=e:GetHandler()
+		if not (c:IsRelateToEffect(e) and c:IsFaceup()) then return end
+		local e1=Effect.CreateEffect(c)
+		e1:SetType(EFFECT_TYPE_SINGLE)
+		e1:SetCode(EFFECT_INDESTRUCTABLE_BATTLE)
+		e1:SetValue(1)
+		e1:SetReset(RESET_EVENT|RESETS_STANDARD|RESET_PHASE|PHASE_DAMAGE)
+		c:RegisterEffect(e1)
+		local e2=e1:Clone()
+		e2:SetCode(EFFECT_AVOID_BATTLE_DAMAGE)
+		c:RegisterEffect(e2)
+		local e3=Effect.CreateEffect(c)
+		e3:SetType(EFFECT_TYPE_SINGLE+EFFECT_TYPE_CONTINUOUS)
+		e3:SetCode(EVENT_BATTLED)
+		e3:SetOperation(function(e)
+			local c=e:GetHandler()
+			local bc=c:GetBattleTarget()
+			if bc and bc:IsRelateToBattle() and bc:IsFaceup() and c:IsFaceup() then
+				Duel.Hint(HINT_CARD,0,id)
+				local e1=Effect.CreateEffect(c)
+				e1:SetType(EFFECT_TYPE_SINGLE)
+				e1:SetCode(EFFECT_UPDATE_ATTACK)
+				e1:SetValue(-c:GetAttack())
+				e1:SetReset(RESET_EVENT|RESETS_STANDARD)
+				bc:RegisterEffect(e1)
+			end
+		end)
+		e3:SetReset(RESET_EVENT|RESETS_STANDARD|RESET_PHASE|PHASE_DAMAGE)
+		c:RegisterEffect(e3)
+	end)
+	c:RegisterEffect(e1)
+end

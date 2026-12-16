@@ -1,0 +1,27 @@
+--Spiritual Swords of Revealing Light (Anime)
+--Script: 4RMAss · Anime Server by 4RMAss
+local s,id=GetID()
+function s.initial_effect(c)
+	local e0=Effect.CreateEffect(c)
+	e0:SetType(EFFECT_TYPE_ACTIVATE)
+	e0:SetCode(EVENT_FREE_CHAIN)
+	c:RegisterEffect(e0)
+	--Cuando un monstruo del rival declara un ataque directo: puedes pagar 1000 LP; niega ese ataque
+	local e1=Effect.CreateEffect(c)
+	e1:SetDescription(aux.Stringid(id,0))
+	e1:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_TRIGGER_O)
+	e1:SetCode(EVENT_ATTACK_ANNOUNCE)
+	e1:SetRange(LOCATION_SZONE)
+	e1:SetCondition(function(e,tp) return Duel.GetAttacker():IsControler(1-tp) and Duel.GetAttackTarget()==nil end)
+	e1:SetCost(Cost.PayLP(1000))
+	e1:SetOperation(function(e) if e:GetHandler():IsRelateToEffect(e) then Duel.NegateAttack() end end)
+	c:RegisterEffect(e1)
+	--Si tienes 1000 LP o menos: destruye esta carta
+	local e2=Effect.CreateEffect(c)
+	e2:SetType(EFFECT_TYPE_SINGLE)
+	e2:SetProperty(EFFECT_FLAG_SINGLE_RANGE)
+	e2:SetRange(LOCATION_SZONE)
+	e2:SetCode(EFFECT_SELF_DESTROY)
+	e2:SetCondition(function(e) return Duel.GetLP(e:GetHandlerPlayer())<=1000 end)
+	c:RegisterEffect(e2)
+end
