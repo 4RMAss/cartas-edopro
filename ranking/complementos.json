@@ -42,6 +42,12 @@
    "carta": "Mirror Imagine Reflector 1",
    "personaje": "Isaac",
    "efecto": "Tiene su efecto: si es elegido como objetivo de un ataque, puedes ofrecerlo como Tributo; el atacante tiene sus efectos negados y pierde 1000 ATK hasta el final de la Battle Phase, luego Invocas de Modo Especial 1 «Mirror Imagine Reflector 2» de tu Deck en Ataque y el ataque cambia a él."
+  },
+  {
+   "id": 100000186,
+   "carta": "Sphere Field",
+   "personaje": "",
+   "efecto": "Al empezar el Duelo se activa sola desde el Deck o la mano (si estaba en la mano, robas 1 carta en su lugar). No la afectan los efectos de otras cartas y no puede ser objetivo de efectos de cartas."
   }
  ]
 }
