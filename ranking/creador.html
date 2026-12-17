@@ -962,6 +962,34 @@ function tplIsDm(T) {
   } catch (e) {}
   DM_DET.set(T, v); return v;
 }
+// art window of the classic frame, measured on the template itself (white, checkerboard or transparent) and turned
+// into card coordinates; it reaches 3 px under the bevel so no white seam is left around the picture
+const DM_ART = new WeakMap();
+function dmArtBox(T) {
+  if (DM_ART.has(T)) return DM_ART.get(T);
+  let box = ANIME_ART;
+  try {
+    const w = T.naturalWidth || T.width, h = T.naturalHeight || T.height;
+    const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.drawImage(T, 0, 0);
+    const d = g.getImageData(0, 0, w, h).data;
+    const win = (x, y) => { const i = (y * w + x) * 4; if (d[i + 3] < 128) return true; const mn = Math.min(d[i], d[i + 1], d[i + 2]), mx = Math.max(d[i], d[i + 1], d[i + 2]); return mn > 182 && mx - mn < 24; };
+    const med = a => a.sort((p, q) => p - q)[a.length >> 1];
+    const cx = Math.round(w * .5), cy = Math.round(h * .44);
+    if (win(cx, cy)) {
+      const Ls = [], Rs = [], Ts = [], Bs = [];
+      for (const f of [-.12, -.06, 0, .06, .12]) {
+        const y = Math.round(cy + f * h), x = Math.round(cx + f * w);
+        let l = cx; while (l > 0 && win(l - 1, y)) l--; Ls.push(l);
+        let r = cx; while (r < w - 1 && win(r + 1, y)) r++; Rs.push(r + 1);
+        let t = cy; while (t > 0 && win(x, t - 1)) t--; Ts.push(t);
+        let b = cy; while (b < h - 1 && win(x, b + 1)) b++; Bs.push(b + 1);
+      }
+      const sx = W / w, sy = H / h, L = med(Ls) * sx, R = med(Rs) * sx, Tp = med(Ts) * sy, B = med(Bs) * sy;
+      if (R - L > W * .5 && B - Tp > H * .3) box = { x: L - 3, y: Tp - 3, w: R - L + 6, h: B - Tp + 6 };
+    }
+  } catch (e) {}
+  DM_ART.set(T, box); return box;
+}
 const HOLE = new WeakMap();
 function tplHasHole(T) { // is the art window transparent?
   if (HOLE.has(T)) return HOLE.get(T);
@@ -1139,7 +1167,7 @@ function drawAnimeCard(ctx, S, opts) {
   }
 
   // artwork
-  const B0 = pend ? ANIME_ART_P : ANIME_ART;
+  const B0 = dm && !pend ? dmArtBox(T) : pend ? ANIME_ART_P : ANIME_ART;
   const B = T ? { x: B0.x + (state.tplAx || 0) - (state.tplAs || 0) / 2, y: B0.y + (state.tplAy || 0) - (state.tplAs || 0) / 2, w: B0.w + (state.tplAs || 0), h: B0.h + (state.tplAs || 0) * B0.h / B0.w } : B0;
   if (!T) artFrame(ctx, B, pend);
   const img = opts.noArt ? SAMPLE_ART : (art_img() || SAMPLE_ART);
@@ -1173,12 +1201,14 @@ function drawAnimeCard(ctx, S, opts) {
     paragraph(ctx, text || (state.cardLang === 'es' ? 'Aquí va el texto de la carta.' : 'Card text goes here.'), { x: 80, y: 1090, w: 840, h: 270 },
       { size: TPL.font.body ? 27.4 : 29.8, min: 12, k: K_BODY, weight: 600, color: text ? '#111' : 'rgba(20,20,20,.4)' });
   } else {
-    const ty = dm ? 1102 : pend ? 1138 : 1129.5;
+    const ty = dm ? 1138 : pend ? 1138 : 1129.5;
     ctx.fillStyle = '#111';
-    // classic frame: no [type] line, the text starts at the top of the box
-    if (!dm) txt(ctx, typeTokens(), 82, ty + 1, `${TPL.font.small ? '400 41.6px' : '800 50px'} ${F_TYPE}`, K_TYPE, 'left', 838);
+    // classic frame: [type] goes where the old template printed its brackets, a little smaller to fit its box
+    if (dm) txt(ctx, typeTokens(), 72, ty, `${TPL.font.small ? '400 37px' : '800 42px'} ${F_TYPE}`, K_TYPE, 'left', 850);
+    else txt(ctx, typeTokens(), 82, ty + 1, `${TPL.font.small ? '400 41.6px' : '800 50px'} ${F_TYPE}`, K_TYPE, 'left', 838);
     const sepY = dm ? 1322 : pend ? 1322 : 1320;
-    paragraph(ctx, text, { x: 80, y: ty + 5, w: 840, h: sepY - ty - 12 }, { size: fr === 'normal' && !pend ? (TPL.font.italic ? 30 : 33) : (TPL.font.body ? 27.4 : 29.8), min: 11, k: fr === 'normal' && !pend && TPL.font.italic ? 1 : K_BODY, italic: fr === 'normal' && !pend, fam: fr === 'normal' && !pend ? F_ITALIC : F_BODY, weight: fr === 'normal' ? 500 : 600, color: '#111' });
+    const py = dm ? ty + 14 : ty + 5; // classic frame: a bit of room under the [type] line
+    paragraph(ctx, text, { x: 80, y: py, w: 840, h: sepY - py - 7 }, { size: fr === 'normal' && !pend ? (TPL.font.italic ? 30 : 33) : (TPL.font.body ? 27.4 : 29.8), min: 11, k: fr === 'normal' && !pend && TPL.font.italic ? 1 : K_BODY, italic: fr === 'normal' && !pend, fam: fr === 'normal' && !pend ? F_ITALIC : F_BODY, weight: fr === 'normal' ? 500 : 600, color: '#111' });
     if (!dm) { ctx.fillStyle = '#111'; ctx.fillRect(80, sepY, 840, 3); }
     const by = pend ? 1356 : 1359, af = `${TPL.font.small ? '400 39px' : '800 41.4px'} ${F_TYPE}`, nf = `${TPL.font.small ? '400 39px' : '700 40px'} ${F_NUM}`, ak = TPL.font.small ? .87 : 1, nk = TPL.font.small ? .87 : .95;
     // fixed slots like printed cards: label left, value right-aligned (lining figures)
