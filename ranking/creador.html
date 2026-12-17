@@ -225,7 +225,8 @@ footer{margin-top:28px;color:var(--muted);font-size:.76rem;border-top:1px solid 
           <datalist id="races"><option value="Aqua"></option><option value="Beast"></option><option value="Beast-Warrior"></option><option value="Creator God"></option><option value="Cyberse"></option><option value="Dinosaur"></option><option value="Divine-Beast"></option><option value="Dragon"></option><option value="Fairy"></option><option value="Fiend"></option><option value="Fish"></option><option value="Illusion"></option><option value="Insect"></option><option value="Machine"></option><option value="Plant"></option><option value="Psychic"></option><option value="Pyro"></option><option value="Reptile"></option><option value="Rock"></option><option value="Sea Serpent"></option><option value="Spellcaster"></option><option value="Thunder"></option><option value="Warrior"></option><option value="Winged Beast"></option><option value="Wyrm"></option><option value="Zombie"></option></datalist>
         </fieldset>
         <fieldset id="stFields">
-          <div class="field"><label for="subtype">Tipo de carta</label><select id="subtype"></select></div>
+          <div class="field" id="subtypeWrap"><label for="subtype">Tipo de carta</label><select id="subtype"></select></div>
+          <div class="field" id="skillWrap"><label for="skillWho">Línea [ ] de la Skill (personaje)</label><input id="skillWho" type="text" maxlength="40" placeholder="Skill Card"></div>
         </fieldset>
         <div class="field"><label for="desc">Descripción / efecto</label><textarea id="desc" rows="4" maxlength="1500" placeholder="Describe el efecto de tu carta…"></textarea>
           <span class="note" id="descNote">En monstruos de efecto, ritual y fusión es opcional: si escribes algo, aparece debajo del arte. Los monstruos normales llevan el arte grande y el ATK/DEF abajo a la derecha, sin texto.</span></div>
@@ -479,7 +480,12 @@ const MANGA_ART = { x: 118, y: 268, w: 764, h: 1012 };
 const MANGA_ART_D = { x: 118, y: 268, w: 764, h: 812 };
 const MANGA_ART_N = { x: 118, y: 268, w: 764, h: 900 };
 const isMangaNormal = () => state.layout === 'manga' && state.frame === 'normal';
-const artBox = () => state.mode === 'anime' ? (tplLayoutFor(state.frame, state.pend && !isSpellTrap(state.frame)) === 'ocg1' ? OCG1_ART : state.pend && !isSpellTrap(state.frame) ? ANIME_ART_P : ANIME_ART)
+const animeArtBox = () => {
+  const fr = state.frame, pend = (state.pend || fr === 'unity') && !isSpellTrap(fr) && fr !== 'skill', lay = tplLayoutFor(fr, pend);
+  if (lay === 'dm') { const T = tplFrame(fr, pend); if (T) return dmPrep(T).box; }
+  return lay === 'ocg1' ? OCG1_ART : pend ? ANIME_ART_P : ANIME_ART;
+};
+const artBox = () => state.mode === 'anime' ? animeArtBox()
   : isSpellTrap(state.frame) ? SPELL_ART
   : isMangaNormal() ? MANGA_ART_N
   : state.layout === 'manga' ? (state.desc.trim() ? MANGA_ART_D : MANGA_ART)
@@ -491,10 +497,14 @@ const FRAMES = {
   ritual: { label: 'Ritual',  c1: '#6b9ae0', c2: '#2c5aa3', sw: '#4f7fc9' },
   fusion: { label: 'Fusión',  c1: '#a57bc9', c2: '#633a8a', sw: '#8a5bb0' },
   synchro: { label: 'Sincronía', c1: '#f4f4f6', c2: '#b9b9c2', sw: '#e6e6ea' },
+  darksynchro: { label: 'Sincronía Oscura', c1: '#7a7a80', c2: '#2c2c31', sw: '#55555b' },
   xyz:    { label: 'Xyz',     c1: '#5a5b63', c2: '#202127', sw: '#2a2b31' },
   link:   { label: 'Link',    c1: '#4c9be0', c2: '#1a5b97', sw: '#2c7dc4' },
+  token:  { label: 'Token',   c1: '#d2d2d4', c2: '#8d8d92', sw: '#a9a9ae' },
+  unity:  { label: 'Unity',   c1: '#d98f5a', c2: '#3b8f86', sw: 'linear-gradient(90deg,#d97a3a,#8a5bb0,#e6e6ea,#2a2b31)' },
   spell:  { label: 'Mágica',  c1: '#45b393', c2: '#1b6e5b', sw: '#2f9a7f' },
   trap:   { label: 'Trampa',  c1: '#e07fae', c2: '#a33a6e', sw: '#c9578f' },
+  skill:  { label: 'Skill',   c1: '#4fc0ee', c2: '#0b5f9a', sw: '#1f8fd0' },
 };
 const ATTRS = {
   OSCURIDAD: { k: '闇', c1: '#8a55b3', c2: '#3b1a55', api: 'DARK' },
@@ -571,7 +581,7 @@ const state = {
   name: 'Centinela del Monte Lunar', frame: 'normal', level: 7, attr: 'LUZ', atk: '2300', def: '1800',
   zoom: 1, ox: 0, oy: 0, filter: 'gray', dot: 9, contrast: 1.15, cardBW: true,
   subtype: 'normal', desc: '', cardLang: 'en', layout: 'manga', showAttr: false,
-  mode: 'manga', race: '', effTok: true, tuner: false, pend: false, scale: '4', pendDesc: '', linkMask: 0, setCode: '', showPass: true, edition: '1st', footRight: '', tplLay: {}, tplBleed: true, tplAx: 0, tplAy: 0, tplAs: 0,
+  mode: 'manga', race: '', effTok: true, tuner: false, pend: false, scale: '4', pendDesc: '', linkMask: 0, skillWho: '', setCode: '', showPass: true, edition: '1st', footRight: '', tplLay: {}, tplBleed: true, tplAx: 0, tplAy: 0, tplAs: 0,
   srcText: '', maxLen: 170, tone: 'manga', cardId: '', idAuto: true, fmt: 'png',
 };
 const SUBTYPES = {
@@ -583,6 +593,7 @@ const SUBTYPES = {
     field: ['De campo', 'CARTA MÁGICA DE CAMPO', 'FIELD SPELL CARD', 'フィールド魔法'],
     ritual: ['De ritual', 'CARTA MÁGICA DE RITUAL', 'RITUAL SPELL CARD', '儀式魔法'],
   },
+  skill: { normal: ['Skill', 'CARTA DE HABILIDAD', 'SKILL CARD', 'スキルカード'] },
   trap: {
     normal: ['Normal', 'CARTA DE TRAMPA', 'TRAP CARD', '罠カード'],
     continuous: ['Continua', 'CARTA DE TRAMPA CONTINUA', 'CONTINUOUS TRAP CARD', '永続罠'],
@@ -743,8 +754,12 @@ const AN = {
   ritual:  { b: '#5e84c6', h: '#7fa1da', l: '#4467a7', tb: '#cdd5e3' },
   fusion:  { b: '#8d4fa6', h: '#a66cbf', l: '#6d3887', tb: '#d8c6df' },
   synchro: { b: '#e4e2e0', h: '#fafafa', l: '#bebcba', tb: '#f4f3f2' },
+  darksynchro: { b: '#5a5a5f', h: '#7a7a80', l: '#36363b', tb: '#c9c9c9' },
   xyz:     { b: '#0b1011', h: '#1b2428', l: '#040606', tb: '#dedede' },
   link:    { b: '#2f63a0', h: '#4c84c3', l: '#1d4a80', tb: '#cfd8e6' },
+  token:   { b: '#a3a3a6', h: '#c2c2c5', l: '#808084', tb: '#dddddd' },
+  unity:   { b: '#b0705a', h: '#9a6cb0', l: '#3b8f86', tb: '#d4e8e2' },
+  skill:   { b: '#1a8fd0', h: '#4fc0f0', l: '#0b4f8a', tb: '#d7dfee' },
   spell:   { b: '#229084', h: '#3aaa9a', l: '#15746a', tb: '#b5cfbe' },
   trap:    { b: '#a3307a', h: '#bd4d94', l: '#80205e', tb: '#e7b9d6' },
 };
@@ -883,12 +898,18 @@ function spellIcon(ctx, kind, cx, cy, s) {
 function typeTokens() {
   const es = state.cardLang === 'es', t = [];
   if (state.race) t.push(state.race);
-  const fr = { ritual: 'Ritual', fusion: es ? 'Fusión' : 'Fusion', synchro: es ? 'Sincronía' : 'Synchro', xyz: 'Xyz', link: 'Link' }[state.frame];
+  const fr = { ritual: 'Ritual', fusion: es ? 'Fusión' : 'Fusion', synchro: es ? 'Sincronía' : 'Synchro', darksynchro: es ? 'Sincronía Oscura' : 'Dark Synchro', xyz: 'Xyz', link: 'Link', unity: 'Unity' }[state.frame];
   if (fr) t.push(fr);
   if (state.pend) t.push(es ? 'Péndulo' : 'Pendulum');
   if (state.tuner) t.push(es ? 'Cantante' : 'Tuner');
-  if (state.frame === 'normal') t.push('Normal'); else if (state.effTok) t.push(es ? 'Efecto' : 'Effect');
+  if (state.frame === 'token') t.push('Token');
+  else if (state.frame === 'normal') t.push('Normal'); else if (state.effTok) t.push(es ? 'Efecto' : 'Effect');
   return '[' + t.join('/') + ']';
+}
+// Skill cards: the [ ] line holds the character (or «Skill Card» when left empty)
+function skillLine() {
+  const w = (state.skillWho || '').trim(), es = state.cardLang === 'es', ja = state.cardLang === 'ja';
+  return '[' + (w || (ja ? 'スキルカード' : es ? 'Carta de Habilidad' : 'Skill Card')) + ']';
 }
 function artFrame(ctx, B, thin) {
   const t = thin ? 5 : 15;
@@ -942,14 +963,17 @@ function textBox(ctx, x, y, w, h, fill, grey) {
 }
 /* ---------- old Japanese layout (攻/守 box) for user templates — measured on a 694×1013 template ---------- */
 const OCG1_ART = { x: 146, y: 338, w: 707, h: 780 };
+// template slot of a frame (Unity always has its own slot, even though it is drawn with the Pendulum strip)
+const tplSlotOf = (fr, pend) => pend && fr !== 'unity' ? (fr === 'normal' ? 'f_pend_normal' : 'f_pend_effect') : 'f_' + fr;
 function tplLayoutFor(fr, pend) {
   if (state.mode !== 'anime' || typeof TPL === 'undefined') return 'tcg';
-  const slot = pend ? (fr === 'normal' ? 'f_pend_normal' : 'f_pend_effect') : 'f_' + fr;
+  const slot = tplSlotOf(fr, pend);
   const lay = (state.tplLay || {})[slot];
   return TPL.img[slot] && (lay === 'ocg1' || lay === 'dm') ? lay : 'tcg';
 }
 // classic anime frame (Duel Monsters): the template already has the bluish border, the line and «ATK/  DEF/» printed;
-// measured on a 421×614 template. Detects it by the dark «ATK/» and «DEF/» letters at the bottom of the text box.
+// measured on a 421×614 template. Monsters: the dark «ATK/» and «DEF/» letters at the bottom of the text box.
+// Spell / Trap / Skill / Unity of the same family: the lavender cloudy border plus the art window starting near (48,112).
 const DM_DET = new WeakMap();
 function tplIsDm(T) {
   if (!T) return false;
@@ -959,36 +983,99 @@ function tplIsDm(T) {
     const c = document.createElement('canvas'); c.width = 421; c.height = 614; const g = c.getContext('2d'); g.drawImage(T, 0, 0, 421, 614);
     const dark = (x, y, w, h) => { const q = g.getImageData(x, y, w, h).data; let n = 0; for (let i = 0; i < q.length; i += 4) if (Math.max(q[i], q[i + 1], q[i + 2]) < 95 && q[i + 3] > 200) n++; return n; };
     v = dark(226, 565, 38, 12) > 25 && dark(315, 565, 36, 12) > 25;
+    if (!v) {
+      const s = [0, 0, 0], s2 = [0, 0, 0]; let n = 0;
+      for (const [x, y, w, h] of [[1, 100, 6, 400], [414, 100, 6, 400], [50, 1, 320, 6]]) {
+        const q = g.getImageData(x, y, w, h).data;
+        for (let i = 0; i < q.length; i += 4) for (let k = 0; k < 3; k++) { s[k] += q[i + k]; s2[k] += q[i + k] * q[i + k]; } n += q.length / 4;
+      }
+      const m = s.map(a => a / n), sd = s2.map((a, k) => Math.sqrt(Math.max(0, a / n - m[k] * m[k]))).reduce((a, b) => a + b) / 3;
+      const border = m[0] < 75 && m[1] < 78 && m[2] > 62 && m[2] < 102 && m[2] - m[0] > 12 && sd < 30;
+      if (border) {
+        const d = g.getImageData(0, 0, 421, 614).data;
+        const white = (x, y) => { const i = (y * 421 + x) * 4; if (d[i + 3] < 128) return true; const mn = Math.min(d[i], d[i + 1], d[i + 2]), mx = Math.max(d[i], d[i + 1], d[i + 2]); return mn > 182 && mx - mn < 24; };
+        if (white(210, 200)) {
+          let l = 210; while (l > 0 && white(l - 1, 200)) l--;
+          let t = 200; while (t > 0 && white(210, t - 1)) t--;
+          v = l >= 18 && l <= 56 && t >= 100 && t <= 122;
+        }
+      }
+    }
   } catch (e) {}
   DM_DET.set(T, v); return v;
 }
-// art window of the classic frame, measured on the template itself (white, checkerboard or transparent) and turned
-// into card coordinates; it reaches 3 px under the bevel so no white seam is left around the picture
-const DM_ART = new WeakMap();
-function dmArtBox(T) {
-  if (DM_ART.has(T)) return DM_ART.get(T);
-  let box = ANIME_ART;
+// Classic frame prepared for drawing: its art window (white, checkerboard or transparent) is punched out so the picture
+// goes UNDER the frame (bevels, Link arrows… stay on top), and the window is measured in card coordinates.
+// Also samples whether the strip under the text box and the spot of the set code are dark (→ light text there).
+const DM_PREP = new WeakMap();
+function dmPrep(T) {
+  if (DM_PREP.has(T)) return DM_PREP.get(T);
+  const w = T.naturalWidth || T.width, h = T.naturalHeight || T.height;
+  const res = { img: T, box: ANIME_ART, footLight: false, setLight: false, link: new Map() };
   try {
-    const w = T.naturalWidth || T.width, h = T.naturalHeight || T.height;
     const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.drawImage(T, 0, 0);
-    const d = g.getImageData(0, 0, w, h).data;
-    const win = (x, y) => { const i = (y * w + x) * 4; if (d[i + 3] < 128) return true; const mn = Math.min(d[i], d[i + 1], d[i + 2]), mx = Math.max(d[i], d[i + 1], d[i + 2]); return mn > 182 && mx - mn < 24; };
-    const med = a => a.sort((p, q) => p - q)[a.length >> 1];
-    const cx = Math.round(w * .5), cy = Math.round(h * .44);
-    if (win(cx, cy)) {
-      const Ls = [], Rs = [], Ts = [], Bs = [];
-      for (const f of [-.12, -.06, 0, .06, .12]) {
-        const y = Math.round(cy + f * h), x = Math.round(cx + f * w);
-        let l = cx; while (l > 0 && win(l - 1, y)) l--; Ls.push(l);
-        let r = cx; while (r < w - 1 && win(r + 1, y)) r++; Rs.push(r + 1);
-        let t = cy; while (t > 0 && win(x, t - 1)) t--; Ts.push(t);
-        let b = cy; while (b < h - 1 && win(x, b + 1)) b++; Bs.push(b + 1);
+    const id = g.getImageData(0, 0, w, h), d = id.data;
+    const lum = (x0, y0, x1, y1) => { let a = 0, n = 0; for (let y = Math.round(y0 * h / 614); y < Math.round(y1 * h / 614); y++) for (let x = Math.round(x0 * w / 421); x < Math.round(x1 * w / 421); x++) { const i = (y * w + x) * 4; a += .299 * d[i] + .587 * d[i + 1] + .114 * d[i + 2]; n++; } return n ? a / n : 255; };
+    res.footLight = lum(12, 588, 220, 604) < 90; res.setLight = lum(320, 438, 385, 452) < 60;
+    const fill = strict => {
+      const ok = (x, y) => { const i = (y * w + x) * 4; if (d[i + 3] < 128) return true; const mn = Math.min(d[i], d[i + 1], d[i + 2]), mx = Math.max(d[i], d[i + 1], d[i + 2]); return strict ? mn > 238 : mn > 182 && mx - mn < 24; };
+      const sx = Math.round(w * .5), sy = Math.round(h * .44);
+      if (!ok(sx, sy)) return null;
+      const m = new Uint8Array(w * h), st = [sy * w + sx]; m[sy * w + sx] = 1;
+      let x0 = sx, x1 = sx, y0 = sy, y1 = sy;
+      while (st.length) {
+        const p = st.pop(), x = p % w, y = (p - x) / w;
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+        for (const q of [p - 1, p + 1, p - w, p + w]) { const qx = q % w; if (q < 0 || q >= w * h || Math.abs(qx - x) > 1 || m[q]) continue; if (ok(qx, (q - qx) / w)) { m[q] = 1; st.push(q); } }
       }
-      const sx = W / w, sy = H / h, L = med(Ls) * sx, R = med(Rs) * sx, Tp = med(Ts) * sy, B = med(Bs) * sy;
-      if (R - L > W * .5 && B - Tp > H * .3) box = { x: L - 3, y: Tp - 3, w: R - L + 6, h: B - Tp + 6 };
+      return { m, x0, x1, y0, y1 };
+    };
+    let f = fill(false);
+    if (f && (f.x1 - f.x0 > w * .95 || f.y1 - f.y0 > h * .75)) f = fill(true); // leaked into a light frame: pure white only
+    if (f && f.x1 - f.x0 > w * .5 && f.y1 - f.y0 > h * .3) {
+      // punch the window out, plus the 1-px light antialiased rim around it
+      const out = new Uint8ClampedArray(d);
+      for (let p = 0; p < w * h; p++) {
+        let hole = f.m[p];
+        if (!hole) { const x = p % w; for (const q of [p - 1, p + 1, p - w, p + w]) { if (q >= 0 && q < w * h && Math.abs(q % w - x) <= 1 && f.m[q]) { hole = Math.min(d[p * 4], d[p * 4 + 1], d[p * 4 + 2]) > 120; break; } } }
+        if (hole) out[p * 4 + 3] = 0;
+      }
+      g.putImageData(new ImageData(out, w, h), 0, 0);
+      res.img = c;
+      const sx = W / w, sy = H / h;
+      res.box = { x: Math.round(f.x0 * sx), y: Math.round(f.y0 * sy), w: Math.round((f.x1 + 1 - f.x0) * sx), h: Math.round((f.y1 + 1 - f.y0) * sy) };
     }
   } catch (e) {}
-  DM_ART.set(T, box); return box;
+  DM_PREP.set(T, res); return res;
+}
+// Link arrows printed on a classic Link template (measured on a 421×614 one): the active ones are recoloured red
+const DM_ARROWS = [['t', 209, 102, 183, 95, 237, 107], ['b', 209, 442, 184, 438, 236, 450], ['l', 38, 272, 30, 245, 43, 299], ['r', 382, 272, 378, 246, 390, 298],
+  ['tl', 44, 108, 36, 100, 61, 124], ['tr', 375, 108, 360, 100, 384, 124], ['bl', 44, 435, 37, 420, 60, 444], ['br', 375, 435, 360, 420, 384, 444]];
+function dmLinkImg(P, mask) {
+  if (!mask || P.img === undefined) return P.img;
+  if (P.link.has(mask)) return P.link.get(mask);
+  const src = P.img, w = src.width, h = src.height, c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d'); g.drawImage(src, 0, 0);
+  try {
+    const id = g.getImageData(0, 0, w, h), d = id.data, kx = w / 421, ky = h / 614;
+    const dark = p => d[p * 4 + 3] > 150 && Math.max(d[p * 4], d[p * 4 + 1], d[p * 4 + 2]) < 75;
+    for (const [k, cx, cy, bx0, by0, bx1, by1] of DM_ARROWS) {
+      if (!(mask & LINK_BITS[k])) continue;
+      const X0 = Math.floor((bx0 - 2) * kx), X1 = Math.ceil((bx1 + 2) * kx), Y0 = Math.floor((by0 - 2) * ky), Y1 = Math.ceil((by1 + 2) * ky);
+      // seed: the dark pixel nearest to the arrow's centre, then flood its dark component inside the arrow's box
+      let seed = -1, best = 1e9;
+      for (let y = Y0; y <= Y1; y++) for (let x = X0; x <= X1; x++) { const p = y * w + x; if (dark(p)) { const dd = (x - cx * kx) ** 2 + (y - cy * ky) ** 2; if (dd < best) { best = dd; seed = p; } } }
+      if (seed < 0) continue;
+      const seen = new Uint8Array(w * h), st = [seed], px = []; seen[seed] = 1;
+      while (st.length) { const p = st.pop(), x = p % w, y = (p - x) / w; px.push(p);
+        for (const q of [p - 1, p + 1, p - w, p + w]) { const qx = q % w, qy = (q - qx) / w; if (qx < X0 || qx > X1 || qy < Y0 || qy > Y1 || seen[q] || !dark(q)) continue; seen[q] = 1; st.push(q); } }
+      const R = Math.max(X1 - X0, Y1 - Y0) / 2;
+      for (const p of px) { const x = p % w, y = (p - x) / w, t = Math.min(1, Math.hypot(x - cx * kx, y - cy * ky) / R);
+        d[p * 4] = 255 + (196 - 255) * t; d[p * 4 + 1] = 138 + (30 - 138) * t; d[p * 4 + 2] = 74 + (16 - 74) * t; }
+    }
+    g.putImageData(id, 0, 0);
+  } catch (e) {}
+  P.link.set(mask, c); return c;
 }
 const HOLE = new WeakMap();
 function tplHasHole(T) { // is the art window transparent?
@@ -1090,14 +1177,18 @@ function drawOcg1(ctx, S, opts, T0, fr) {
 }
 
 function drawAnimeCard(ctx, S, opts) {
-  const fr = AN[state.frame] ? state.frame : 'normal', P = AN[fr], st = isSpellTrap(fr);
-  const pend = state.pend && !st, link = fr === 'link', xyz = fr === 'xyz';
-  const lightText = xyz ? '#f2f2f2' : '#111';
+  const fr = AN[state.frame] ? state.frame : 'normal', P = AN[fr], st = isSpellTrap(fr), skill = fr === 'skill', unity = fr === 'unity';
+  const pend = (state.pend || unity) && !st && !skill, link = fr === 'link', xyz = fr === 'xyz', dsy = fr === 'darksynchro';
   const BX = 35, BY = 35, BW = 930, BH = 1386; // card body inside the cloudy border
-  const T = tplFrame(fr, pend), dm = !!T && tplLayoutFor(fr, pend) === 'dm';
+  const T = tplFrame(fr, pend), dm = !!T && tplLayoutFor(fr, pend) === 'dm', DP = dm ? dmPrep(T) : null;
+  const lightText = xyz || dsy || (DP && DP.footLight) ? '#f2f2f2' : '#111';
   if (T && tplLayoutFor(fr, pend) === 'ocg1') { drawOcg1(ctx, S, opts, T, fr); return; }
   if (T) {
-    if (dm) ctx.drawImage(T, 0, 0, W, H); // it already has the border: drawn as is, nothing stretched
+    if (dm) { // the picture goes first, under the frame (its window is punched out); the frame is drawn as is, nothing stretched
+      const B = DP.box, E = { x: B.x - 4, y: B.y - 4, w: B.w + 8, h: B.h + 8 };
+      ctx.drawImage(renderArt(S, opts.noArt ? SAMPLE_ART : (art_img() || SAMPLE_ART), E), E.x, E.y, E.w, E.h);
+      ctx.drawImage(link ? dmLinkImg(DP, state.linkMask | 0) : DP.img, 0, 0, W, H);
+    }
     else if (state.tplBleed) { ctx.drawImage(T, 0, 0, W, H); ctx.transform(W / BW, 0, 0, H / BH, -BX * W / BW, -BY * H / BH); }
     else {
       clouds(ctx, 0, 0, W, H, { b: '#30344a', h: '#8d92ae', l: '#0e1121' }, 3, 120, .6);
@@ -1140,14 +1231,15 @@ function drawAnimeCard(ctx, S, opts) {
   bevel(ctx, nb.x, nb.y, nb.w, nb.h, 10, 9, xyz ? 'rgba(160,170,180,.55)' : 'rgba(255,245,235,.55)', xyz ? 'rgba(0,0,0,.8)' : 'rgba(30,15,5,.5)');
   ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(0,0,0,.45)'; ctx.strokeRect(nb.x, nb.y, nb.w, nb.h);
   }
-  const nameW = st || xyz || link;
+  const nameW = st || xyz || link || dsy || skill;
   const nameFont = TPL.font.name ? `400 117px ${F_NAME}` : `700 86px ${F_NAME}`;
   if (nameW) { ctx.fillStyle = 'rgba(0,0,0,.6)'; txt(ctx, state.name || ' ', 82, 150, nameFont, K_NAME, 'left', 752); }
   ctx.fillStyle = nameW ? '#fbfbfb' : '#111'; txt(ctx, state.name || ' ', 80, 148, nameFont, K_NAME, 'left', 752);
 
-  // attribute sphere
+  // attribute sphere (Skill cards have none)
   const aKey = st ? fr : (state.attr in SPH ? state.attr : 'LUZ'), aImg = TPL.img['a_' + aKey];
-  if (aImg) ctx.drawImage(aImg, 882 - 47, 115 - 47, 94, 94);
+  if (skill) {}
+  else if (aImg) ctx.drawImage(aImg, 882 - 47, 115 - 47, 94, 94);
   else if (st) sphereIcon(ctx, 882, 115, 45, fr, fr === 'spell' ? '魔' : '罠', fr === 'spell' ? 'SPELL' : 'TRAP');
   else { const A = ATTRS[state.attr] || ATTRS.LUZ; sphereIcon(ctx, 882, 115, 45, aKey, A.k, A.api); }
 
@@ -1160,19 +1252,22 @@ function drawAnimeCard(ctx, S, opts) {
     let x = 893; x -= txt(ctx, ']', x, 229, `${TPL.font.small ? '400 53.6px' : '800 54px'} ${F_TYPE}`, kl, 'right') + 8;
     if (state.subtype && state.subtype !== 'normal') { spellIcon(ctx, state.subtype, x - 24, 212, 46); x -= 56; }
     txt(ctx, '[' + label, x, 229, `${TPL.font.small ? '400 53.6px' : '800 54px'} ${F_TYPE}`, kl, 'right', 640);
-  } else if (!link) {
-    const n = Math.max(1, Math.min(13, state.level | 0));
-    const sImg = TPL.img[xyz ? 's_rank' : 's_level'];
-    for (let i = 0; i < n; i++) { const cx = xyz ? 133 + i * 66.5 : 866 - i * 66.5; if (sImg) ctx.drawImage(sImg, cx - 30, 209.5 - 30, 60, 60); else levelStar(ctx, cx, 209.5, 28, xyz); }
+  } else if (!link && !skill) { // Xyz ranks and Dark Synchro (negative) levels: black stars from the left
+    const n = Math.max(1, Math.min(13, state.level | 0)), left = xyz || dsy;
+    const sImg = TPL.img[left ? 's_rank' : 's_level'];
+    for (let i = 0; i < n; i++) { const cx = left ? 133 + i * 66.5 : 866 - i * 66.5; if (sImg) ctx.drawImage(sImg, cx - 30, 209.5 - 30, 60, 60); else levelStar(ctx, cx, 209.5, 28, left); }
   }
 
   // artwork
-  const B0 = dm && !pend ? dmArtBox(T) : pend ? ANIME_ART_P : ANIME_ART;
-  const B = T ? { x: B0.x + (state.tplAx || 0) - (state.tplAs || 0) / 2, y: B0.y + (state.tplAy || 0) - (state.tplAs || 0) / 2, w: B0.w + (state.tplAs || 0), h: B0.h + (state.tplAs || 0) * B0.h / B0.w } : B0;
-  if (!T) artFrame(ctx, B, pend);
-  const img = opts.noArt ? SAMPLE_ART : (art_img() || SAMPLE_ART);
-  ctx.drawImage(renderArt(S, img, B), B.x, B.y, B.w, B.h);
-  if (link) linkArrows(ctx, !!T);
+  // (classic frame: already drawn under the template, in its measured window — the «hueco del arte» sliders don't apply)
+  if (!dm) {
+    const B0 = pend ? ANIME_ART_P : ANIME_ART;
+    const B = T ? { x: B0.x + (state.tplAx || 0) - (state.tplAs || 0) / 2, y: B0.y + (state.tplAy || 0) - (state.tplAs || 0) / 2, w: B0.w + (state.tplAs || 0), h: B0.h + (state.tplAs || 0) * B0.h / B0.w } : B0;
+    if (!T) artFrame(ctx, B, pend);
+    const img = opts.noArt ? SAMPLE_ART : (art_img() || SAMPLE_ART);
+    ctx.drawImage(renderArt(S, img, B), B.x, B.y, B.w, B.h);
+    if (link) linkArrows(ctx, !!T);
+  }
 
   // pendulum strip
   if (pend) {
@@ -1186,20 +1281,28 @@ function drawAnimeCard(ctx, S, opts) {
     const gem = (cx, cy, c1, c2) => { ctx.beginPath(); ctx.moveTo(cx, cy - 26); ctx.lineTo(cx + 24, cy); ctx.lineTo(cx, cy + 26); ctx.lineTo(cx - 24, cy); ctx.closePath(); const g = ctx.createLinearGradient(cx - 24, cy - 26, cx + 24, cy + 26); g.addColorStop(0, c1); g.addColorStop(1, c2); ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,.7)'; ctx.lineWidth = 1.5; ctx.stroke(); ctx.beginPath(); ctx.moveTo(cx - 24, cy); ctx.lineTo(cx + 24, cy); ctx.moveTo(cx, cy - 26); ctx.lineTo(cx, cy + 26); ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.stroke(); };
     if (!T) { gem(96, 956, '#8ad0ff', '#1a4fb8'); gem(904, 956, '#ff9a9a', '#b8121a'); }
     ctx.fillStyle = '#111'; const sc = String(state.scale ?? '');
-    txt(ctx, sc, 96, 1048, `600 62px ${F_SMALL}`, 1, 'center'); txt(ctx, sc, 904, 1048, `600 62px ${F_SMALL}`, 1, 'center');
-    paragraph(ctx, state.pendDesc || '', { x: 152, y: 914, w: 696, h: 163 }, { size: TPL.font.body ? 25 : 27.5, min: 11, k: K_BODY, weight: 600, color: '#111' });
+    // classic Unity frame: its strip is lower and shorter, scales go under the printed gems
+    const sx1 = dm ? 95 : 96, sx2 = dm ? 901 : 904, sy = dm ? 1063 : 1048, pb = dm ? { x: 150, y: 930, w: 698, h: 142 } : { x: 152, y: 914, w: 696, h: 163 };
+    txt(ctx, sc, sx1, sy, `600 ${dm ? 54 : 62}px ${F_SMALL}`, 1, 'center'); txt(ctx, sc, sx2, sy, `600 ${dm ? 54 : 62}px ${F_SMALL}`, 1, 'center');
+    paragraph(ctx, state.pendDesc || '', pb, { size: TPL.font.body ? 25 : 27.5, min: 11, k: K_BODY, weight: 600, color: '#111' });
   }
 
   // set code (pendulum: inside the text box, bottom-left)
-  if (state.setCode && !pend) { ctx.fillStyle = lightText; txt(ctx, state.setCode, 891, 1069, `${(TPL.font.serial ? '400 28.6px' : '500 30px')} ${F_SMALL}`, TPL.font.serial ? .94 : .91, 'right'); }
+  if (state.setCode && !pend) { ctx.fillStyle = xyz || (DP && DP.setLight) ? '#f2f2f2' : '#111'; txt(ctx, state.setCode, 891, 1069, `${(TPL.font.serial ? '400 28.6px' : '500 30px')} ${F_SMALL}`, TPL.font.serial ? .94 : .91, 'right'); }
 
   // text box
   const tb = pend ? { x: 55, y: 1088, w: 892, h: 292 } : { x: 55, y: 1076, w: 892, h: 304 };
   if (!T) textBox(ctx, tb.x, tb.y, tb.w, tb.h, pend ? '#c3d5cc' : P.tb, pend);
   const text = state.desc.trim();
   if (st) {
-    paragraph(ctx, text || (state.cardLang === 'es' ? 'Aquí va el texto de la carta.' : 'Card text goes here.'), { x: 80, y: 1090, w: 840, h: 270 },
+    paragraph(ctx, text || (state.cardLang === 'es' ? 'Aquí va el texto de la carta.' : 'Card text goes here.'), dm ? { x: 80, y: 1098, w: 840, h: 266 } : { x: 80, y: 1090, w: 840, h: 270 },
       { size: TPL.font.body ? 27.4 : 29.8, min: 12, k: K_BODY, weight: 600, color: text ? '#111' : 'rgba(20,20,20,.4)' });
+  } else if (skill) { // [character] line, then the text down to the bottom of the box: no ATK/DEF
+    const ty = dm ? 1138 : 1129.5, py = dm ? ty + 14 : ty + 5;
+    ctx.fillStyle = '#111';
+    txt(ctx, skillLine(), dm ? 72 : 82, dm ? ty : ty + 1, `${TPL.font.small ? (dm ? '400 37px' : '400 41.6px') : (dm ? '800 42px' : '800 50px')} ${F_TYPE}`, K_TYPE, 'left', 850);
+    paragraph(ctx, text || (state.cardLang === 'es' ? 'Aquí va el texto de la carta.' : 'Card text goes here.'), { x: 80, y: py, w: 840, h: 1362 - py },
+      { size: TPL.font.body ? 27.4 : 29.8, min: 11, k: K_BODY, weight: 600, color: text ? '#111' : 'rgba(20,20,20,.4)' });
   } else {
     const ty = dm ? 1138 : pend ? 1138 : 1129.5;
     ctx.fillStyle = '#111';
@@ -1216,7 +1319,8 @@ function drawAnimeCard(ctx, S, opts) {
     const slot = (label, val, xr) => { ctx.font = af; const lw = ctx.measureText(label).width * ak; txt(ctx, label, xr - digW - lw - 2, by, af, ak); txt(ctx, String(val || '0'), xr, by, nf, nk, 'right'); };
     if (dm) { // the line and «ATK/  DEF/» are printed on the template: only the numbers go after each slash
       txt(ctx, String(state.atk || '0'), 632, 1368, nf, nk);
-      if (!link) txt(ctx, String(state.def || '0'), 836, 1368, nf, nk);
+      if (link) txt(ctx, String(linkCount()), 884, 1368, nf, nk); // after the printed «LINK-»
+      else txt(ctx, String(state.def || '0'), 836, 1368, nf, nk);
     } else {
       slot('ATK/', state.atk, 714);
       if (link) { ctx.fillStyle = '#111'; const lf2 = `400 33px ${F_LINK}`; ctx.font = lf2; const lk = 173 / ctx.measureText('LINK-4').width; txt(ctx, `LINK-${linkCount()}`, 920, by, lf2, lk, 'right'); }
@@ -1395,7 +1499,7 @@ function drawCard(ctx, S, opts = {}) {
   if (state.mode === 'anime') { drawAnimeCard(ctx, S, opts); return; }
   const F = FRAMES[state.frame] || FRAMES.normal, st = isSpellTrap(state.frame), bw = state.cardBW;
   const INK = '#141414';
-  if (st) { drawMangaSpell(ctx, S, opts, F, bw, INK); return; }
+  if (st || state.frame === 'skill') { drawMangaSpell(ctx, S, opts, F, bw, INK); return; }
   if (state.layout === 'manga') { drawMangaMonster(ctx, S, opts, F, bw, INK); return; }
 
   // card stock: pale grey (B/N) or a pale tint of the frame colour
@@ -1521,8 +1625,10 @@ function syncUI() {
   document.querySelectorAll('input[name=frame]').forEach(i => i.checked = i.value === state.frame);
   document.querySelectorAll('input[name=attr]').forEach(i => i.checked = i.value === state.attr);
   document.querySelectorAll('input[name=filter]').forEach(i => i.checked = i.value === state.filter);
-  const st = isSpellTrap(state.frame);
-  $('monsterFields').hidden = st; $('stFields').hidden = !st;
+  const st = isSpellTrap(state.frame), sk = state.frame === 'skill';
+  $('monsterFields').hidden = st || sk; $('stFields').hidden = !st && !sk;
+  $('subtypeWrap').hidden = sk; $('skillWrap').hidden = !sk;
+  if ($('skillWho').value !== (state.skillWho || '')) $('skillWho').value = state.skillWho || '';
   document.body.dataset.mode = state.mode;
   document.querySelectorAll('input[name=mode]').forEach(i => i.checked = i.value === state.mode);
   $('modeNote').textContent = state.mode === 'anime'
@@ -1530,8 +1636,8 @@ function syncUI() {
     : 'Diseño del manga original: borde negro, nombre, estrellas, arte grande y texto breve.';
   const link = state.frame === 'link', xyz = state.frame === 'xyz';
   $('levelField').hidden = link; $('levelLbl').textContent = xyz ? 'Rango' : 'Nivel';
-  $('defField').hidden = link; $('linkFields').hidden = !link; $('pendFields').hidden = !state.pend;
-  $('effWrap').hidden = state.frame === 'normal';
+  $('defField').hidden = link; $('linkFields').hidden = !link; $('pendFields').hidden = !(state.pend || state.frame === 'unity');
+  $('effWrap').hidden = state.frame === 'normal' || state.frame === 'token';
   if ($('race').value !== state.race) $('race').value = state.race;
   $('effTok').checked = state.effTok; $('tuner').checked = state.tuner; $('pend').checked = state.pend;
   if ($('scale').value !== String(state.scale)) $('scale').value = state.scale;
@@ -1615,12 +1721,13 @@ function rowsFromCdb(SQL, buf, where) {
       let def = def0, pend = 0, scale = 0, mask = 0;
       let frame, sub = '';
       if (typ & 1) {
-        frame = typ & 0x40 ? 'fusion' : typ & 0x80 ? 'ritual' : typ & 0x2000 ? 'synchro' : typ & 0x800000 ? 'xyz' : typ & 0x4000000 ? 'link' : (typ & 0x10 && !(typ & 0x20)) ? 'normal' : 'effect';
+        frame = typ & 0x4000 ? 'token' : typ & 0x40 ? 'fusion' : typ & 0x80 ? 'ritual' : typ & 0x2000 ? 'synchro' : typ & 0x800000 ? 'xyz' : typ & 0x4000000 ? 'link' : (typ & 0x10 && !(typ & 0x20)) ? 'normal' : 'effect';
         if (typ & 0x1000000) { pend = 1; scale = (lvl >>> 24) & 0xff; }
         if (frame === 'link') { mask = def; def = 0; }
       }
       else if (typ & 2) { frame = 'spell'; sub = typ & 0x10000 ? 'quickplay' : typ & 0x20000 ? 'continuous' : typ & 0x40000 ? 'equip' : typ & 0x80000 ? 'field' : typ & 0x80 ? 'ritual' : 'normal'; }
       else if (typ & 4) { frame = 'trap'; sub = typ & 0x20000 ? 'continuous' : typ & 0x100000 ? 'counter' : 'normal'; }
+      else if (typ & 0x8000000) frame = 'skill';
       else continue;
       const f = v => v === -2 ? '?' : String(v);
       let d = String(desc || '').trim(); if (d.toUpperCase() === 'N/A') d = '';
@@ -1809,6 +1916,7 @@ $('pend').addEventListener('change', e => update({ pend: e.target.checked }));
 $('scale').addEventListener('input', e => { const v = e.target.value.replace(/[^0-9?]/g, ''); if (v !== e.target.value) e.target.value = v; update({ scale: v }); });
 $('pendDesc').addEventListener('input', e => update({ pendDesc: e.target.value }));
 $('setCode').addEventListener('input', e => update({ setCode: e.target.value }));
+$('skillWho').addEventListener('input', e => update({ skillWho: e.target.value }));
 $('showPass').addEventListener('change', e => update({ showPass: e.target.checked }));
 $('edition').addEventListener('change', e => update({ edition: e.target.value }));
 $('footRight').addEventListener('input', e => update({ footRight: e.target.value }));
@@ -2004,7 +2112,7 @@ function renderResults(list) {
     const sw = document.createElement('i'); sw.className = 'sw'; sw.style.background = FRAMES[c.frame].sw;
     const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = c.name;
     const meta = document.createElement('span'); meta.className = 'meta';
-    meta.textContent = (c.mine || c.base ? c.id + ' · ' : '') + (isSpellTrap(c.frame) ? FRAMES[c.frame].label : `★${c.level} · ${API_ATTR[c.attribute] || c.attribute} · ${c.atk}/${c.def}`);
+    meta.textContent = (c.mine || c.base ? c.id + ' · ' : '') + (isSpellTrap(c.frame) || c.frame === 'skill' ? FRAMES[c.frame].label : `★${c.level} · ${API_ATTR[c.attribute] || c.attribute} · ${c.atk}/${c.def}`);
     if (c.mine) { const tag = document.createElement('span'); tag.className = 'badge live'; tag.textContent = 'Mía'; nm.append(' ', tag); }
     else if (c.base) { const tag = document.createElement('span'); tag.className = 'badge'; tag.textContent = 'Juego base'; nm.append(' ', tag); }
     b.append(sw, nm, meta); b.addEventListener('click', () => pick(c));
@@ -2019,7 +2127,7 @@ function pick(c) {
   $('proposal').value = patch.desc;
   if (c.desc) setSumNote('Texto oficial cargado en el asistente; la carta muestra un resumen rápido.' + (sampleReady ? ' Prueba «Resumir con IA» para un resultado más natural.' : ''));
   if (isSpellTrap(c.frame)) patch.subtype = c.subtype || 'normal';
-  if (!isSpellTrap(c.frame)) Object.assign(patch, { level: Math.max(1, Math.min(12, c.level || 1)), attr: API_ATTR[c.attribute] || (ATTRS[c.attribute] ? c.attribute : state.attr), atk: c.atk, def: c.def });
+  if (!isSpellTrap(c.frame) && c.frame !== 'skill') Object.assign(patch, { level: Math.max(1, Math.min(12, c.level || 1)), attr: API_ATTR[c.attribute] || (ATTRS[c.attribute] ? c.attribute : state.attr), atk: c.atk, def: c.def });
   update(patch);
   resultsEl.replaceChildren();
   if (c.image) { $('url').value = c.image; useExternalImage(c.image); }
@@ -2143,7 +2251,7 @@ $('aiSum').addEventListener('click', async () => {
   if (aiCtl) aiCtl.abort();
   aiCtl = new AbortController();
   const btn = $('aiSum'); btn.disabled = true; setSumNote('Resumiendo…');
-  const st = isSpellTrap(state.frame);
+  const st = isSpellTrap(state.frame) || state.frame === 'skill';
   const kind = st ? typeLine().replace(/[()]/g, '') : (state.frame === 'normal' ? 'Normal Monster (flavor text)' : FRAMES[state.frame].label + ' Monster');
   const prompt = [
     'You write the short text printed on cards in the original Yu-Gi-Oh! manga (Duelist Kingdom style).',
@@ -2997,8 +3105,8 @@ $('delBox').addEventListener('toggle', () => { if ($('delBox').open) { fillDelLi
 /* ---------- custom templates & fonts (kept in this browser, IndexedDB) ---------- */
 const TPL = { img: {}, font: {}, names: {} };
 const TPL_SLOTS = [
-  ['f_normal', 'Marco Normal'], ['f_effect', 'Marco Efecto'], ['f_ritual', 'Marco Ritual'], ['f_fusion', 'Marco Fusión'], ['f_synchro', 'Marco Sincronía'],
-  ['f_xyz', 'Marco Xyz'], ['f_link', 'Marco Link'], ['f_spell', 'Marco Mágica'], ['f_trap', 'Marco Trampa'], ['f_pend_normal', 'Marco Péndulo normal'], ['f_pend_effect', 'Marco Péndulo efecto'],
+  ['f_normal', 'Marco Normal'], ['f_effect', 'Marco Efecto'], ['f_ritual', 'Marco Ritual'], ['f_fusion', 'Marco Fusión'], ['f_synchro', 'Marco Sincronía'], ['f_darksynchro', 'Marco Sincronía Oscura'],
+  ['f_xyz', 'Marco Xyz'], ['f_link', 'Marco Link'], ['f_token', 'Marco Token'], ['f_unity', 'Marco Unity'], ['f_spell', 'Marco Mágica'], ['f_trap', 'Marco Trampa'], ['f_skill', 'Marco Skill'], ['f_pend_normal', 'Marco Péndulo normal'], ['f_pend_effect', 'Marco Péndulo efecto'],
   ['a_LUZ', 'Icono LIGHT'], ['a_OSCURIDAD', 'Icono DARK'], ['a_TIERRA', 'Icono EARTH'], ['a_AGUA', 'Icono WATER'], ['a_FUEGO', 'Icono FIRE'], ['a_VIENTO', 'Icono WIND'], ['a_DIVINO', 'Icono DIVINE'],
   ['a_spell', 'Icono SPELL'], ['a_trap', 'Icono TRAP'], ['s_level', 'Estrella de nivel'], ['s_rank', 'Estrella de rango'],
   ['i_quickplay', 'Subtipo Quick-Play'], ['i_continuous', 'Subtipo Continuous'], ['i_equip', 'Subtipo Equip'], ['i_field', 'Subtipo Field'], ['i_ritual', 'Subtipo Ritual'], ['i_counter', 'Subtipo Counter'],
@@ -3084,6 +3192,8 @@ function guessSlot(fname, w) {
     if (has('divine', 'divin')) return 'a_DIVINO'; if (has('spell', 'magic', 'magia')) return 'a_spell'; if (has('trap', 'tramp')) return 'a_trap';
     if (w && w < 420) return null;
   }
+  if (has('skill', 'habilidad')) return 'f_skill'; if (has('token')) return 'f_token'; if (has('unity')) return 'f_unity';
+  if (has('synchro', 'sincro') && has('dark', 'oscur')) return 'f_darksynchro';
   if (has('pendul')) return has('normal') ? 'f_pend_normal' : 'f_pend_effect';
   if (has('synchro', 'sincro')) return 'f_synchro'; if (has('xyz')) return 'f_xyz'; if (has('link')) return 'f_link';
   if (has('ritual')) return 'f_ritual'; if (has('fusion')) return 'f_fusion';
@@ -3127,7 +3237,7 @@ function renderTplUI() {
     if (has) { const x = document.createElement('button'); x.type = 'button'; x.className = 'mini'; x.textContent = 'Quitar'; x.addEventListener('click', () => clearSlot(slot)); row.append(x); }
     if (slot.startsWith('f_')) {
       const sel = document.createElement('select'); sel.id = 'tl_' + slot; sel.setAttribute('aria-label', 'Diseño de ' + label);
-      sel.innerHTML = '<option value="tcg">Diseño: Moderno (TCG)</option><option value="dm">Diseño: Anime clásico (ATK/ DEF/ ya impresos, sin [tipo])</option><option value="ocg1">Diseño: Japonés antiguo (攻/守)</option>';
+      sel.innerHTML = '<option value="tcg">Diseño: Moderno (TCG)</option><option value="dm">Diseño: Anime clásico (ATK/ DEF/ ya impresos, sin corchetes)</option><option value="ocg1">Diseño: Japonés antiguo (攻/守)</option>';
       sel.value = (state.tplLay || {})[slot] || 'tcg'; sel.style.fontSize = '.72rem'; sel.style.padding = '4px 6px';
       sel.addEventListener('change', e => update({ tplLay: Object.assign({}, state.tplLay, { [slot]: e.target.value }) }));
       d.append(th, lb, fn, sel, row);
@@ -3164,7 +3274,7 @@ $('tplGit').addEventListener('click', () => tplSync(true));
 $('tplBleed').addEventListener('change', e => update({ tplBleed: e.target.checked }));
 [['tplAx', 'tplAx'], ['tplAy', 'tplAy'], ['tplAs', 'tplAs']].forEach(([id, k]) => $(id).addEventListener('input', e => update({ [k]: +e.target.value })));
 function tplFrame(fr, pend) {
-  if (pend) return TPL.img[fr === 'normal' ? 'f_pend_normal' : 'f_pend_effect'] || TPL.img.f_pend_effect || TPL.img.f_pend_normal || null;
+  if (pend && fr !== 'unity') return TPL.img[fr === 'normal' ? 'f_pend_normal' : 'f_pend_effect'] || TPL.img.f_pend_effect || TPL.img.f_pend_normal || null;
   return TPL.img['f_' + fr] || null;
 }
 (async () => {
