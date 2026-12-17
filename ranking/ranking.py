@@ -58,6 +58,10 @@ CORR = os.path.join(DATA_DIR, "correcciones.json")  # duelos anulados y personaj
 DECKS = os.path.join(DATA_DIR, "decks.json")  # decks de los personajes (apartado Decks de personajes)
 ERRORS = os.path.join(DATA_DIR, "errores.json")  # errores de los jugadores y su solución
 COMPL = os.path.join(DATA_DIR, "complementos.json")  # efectos que solo existen en el server (complementos)
+# bases de cartas (las mismas que usa el server) para buscar cartas desde /admin y saber su tipo
+CDB_DIR = os.path.join(DATA_DIR, "cdb")
+CDB_URLS = [("cards.cdb", "https://raw.githubusercontent.com/ProjectIgnis/BabelCDB/master/cards.cdb"),
+            ("cards-unofficial.cdb", "https://raw.githubusercontent.com/ProjectIgnis/BabelCDB/master/cards-unofficial.cdb")]
 # los complementos apagados desde /admin: el motor del server lee este archivo (carpeta compartida con Multirole)
 COMPL_OFF = os.path.join(REPLAYS, "complementos_apagados.txt")
 # las demás direcciones salen de la de personajes.json (misma carpeta "ranking" del repositorio)
@@ -65,7 +69,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.54"
+VERSION = "3.55"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -173,6 +177,125 @@ def parse_replay(path):
     return ts, teams[0], teams[1], winner, reason, decks[0], decks[1], turns
 
 
+# ---------------------------------------------------------------- cartas agregadas a personajes desde /admin
+CHAR_CARDS_V = {"v": 0, "rows": None, "rv": None}
+
+
+def char_cards_rows():
+    """Cartas que 4RMAss le agregó a un personaje desde /admin (van en su lista, su .ydk y su detección)."""
+    if CHAR_CARDS_V["rv"] != CHAR_CARDS_V["v"]:
+        try:
+            con = db()  # solo lectura: sin db_lock
+            try:
+                rows = [dict(r) for r in con.execute("select * from char_cards order by ts")]
+            finally:
+                con.close()
+        except Exception:
+            return []
+        CHAR_CARDS_V.update(rows=rows, rv=CHAR_CARDS_V["v"])
+    return CHAR_CARDS_V["rows"]
+
+
+def char_cards_changed():
+    CHAR_CARDS_V["v"] += 1
+    CHAR.load()
+
+
+def card_norm(name):
+    """Nombre de la carta sin el sufijo entre paréntesis ("(Anime)", "(Manga)"...): todas sus versiones cuentan igual."""
+    n = re.sub(r"\s*\([^)]*\)\s*$", "", str(name).strip())
+    n = re.sub(r"\s*\([^)]*\)\s*$", "", n)
+    return re.sub(r"\s+", " ", n).lower()
+
+
+EXTRA_TYPES = 0x40 | 0x2000 | 0x800000 | 0x4000000  # Fusión, Synchro, Xyz y Link van al Extra Deck
+
+
+class CardIndex:
+    """Todas las cartas (juego base y las del server) para buscarlas desde /admin: id -> (nombre, tipo)."""
+    def __init__(self):
+        self.stamp = None
+        self.info = {}
+        self.by_norm = {}
+        self.lock = threading.Lock()
+
+    def files(self):
+        return [os.path.join(CDB_DIR, n) for n, _u in CDB_URLS] + [os.path.join(CDB_DIR, "anime-server-4rmass.cdb")]
+
+    def load(self):
+        stamp = tuple(os.path.getmtime(f) if os.path.exists(f) else 0 for f in self.files())
+        if stamp == self.stamp:
+            return
+        info = {}
+        for f in self.files():  # la del server va al final: si repite un número, gana la suya
+            if not os.path.exists(f):
+                continue
+            try:
+                con = sqlite3.connect(f)
+                for i, n, t in con.execute("select t.id, t.name, d.type from texts t join datas d on d.id=t.id"):
+                    info[int(i)] = (n, int(t))
+                con.close()
+            except Exception as exc:
+                print(os.path.basename(f), "no se pudo leer:", exc, flush=True)
+        by_norm = {}
+        for i, (n, _t) in info.items():
+            by_norm.setdefault(card_norm(n), []).append(i)
+        with self.lock:
+            self.info, self.by_norm, self.stamp = info, by_norm, stamp
+
+    def ready(self):
+        self.load()
+        return bool(self.info)
+
+    def search(self, q, limit=40):
+        self.load()
+        q = str(q or "").strip()
+        if not q:
+            return []
+        if q.isdigit():
+            hits = [int(q)] if int(q) in self.info else []
+        else:
+            words = q.lower().split()
+            ql = q.lower()
+            first = {}  # las versiones con otra imagen tienen el mismo nombre: se muestra una sola
+            for i, (n, t) in self.info.items():
+                if all(w in n.lower() for w in words) and not t & 0x4000 and (n not in first or i < first[n]):
+                    first[n] = i
+            hits = list(first.values())
+            hits.sort(key=lambda i: (self.info[i][0].lower() != ql, not self.info[i][0].lower().startswith(ql),
+                                     len(self.info[i][0]), self.info[i][0].lower(), i))
+        return [{"id": i, "nombre": self.info[i][0], "tipo": deck_group(self.info[i][1])} for i in hits[:limit]]
+
+
+CARD_INDEX = CardIndex()
+
+
+def update_card_dbs(force=False):
+    """Baja las bases de cartas (como mucho una vez al día): las de EDOPro y la del server."""
+    os.makedirs(CDB_DIR, exist_ok=True)
+    urls = list(CDB_URLS)
+    if URL_BASE.endswith("ranking/"):
+        urls.append(("anime-server-4rmass.cdb", URL_BASE[:-len("ranking/")] + "expansions/anime-server-4rmass.cdb"))
+    for name, url in urls:
+        path = os.path.join(CDB_DIR, name)
+        # la del server cambia seguido (cartas nuevas): esa se revisa en cada vuelta
+        if not force and os.path.exists(path) and name != "anime-server-4rmass.cdb" \
+                and time.time() - os.path.getmtime(path) < 86400:
+            continue
+        try:
+            data = fetch(url)
+            if data[:15] != b"SQLite format 3":
+                raise ValueError("no es una base de cartas")
+            if not save_if_changed(path, data):
+                os.utime(path)
+        except Exception as exc:
+            print(f"No se pudo actualizar {name}:", exc, flush=True)
+    old = CARD_INDEX.stamp
+    CARD_INDEX.load()
+    if CARD_INDEX.stamp != old:  # con la base nueva, las cartas agregadas reconocen también sus otras versiones
+        CHAR_CARDS_V["v"] += 1
+
+
 # ---------------------------------------------------------------- personajes
 class Characters:
     def __init__(self):
@@ -190,26 +313,39 @@ class Characters:
             mtime = os.path.getmtime(CHARS)
         except OSError:
             return
-        if mtime == self.mtime:
+        ov = CHAR_CARDS_V["v"]
+        if mtime == self.mtime and ov == getattr(self, "ov", None):
             return
         try:
             data = json.load(open(CHARS, encoding="utf-8"))
         except Exception as exc:
             print("personajes.json no válido:", exc, flush=True)
             return
+        cmap = {int(k): v for k, v in data["map"].items()}
         decks, df, unions = [], Counter(), {}
+        # cartas agregadas a mano desde /admin: cuentan como de ese personaje (todas sus versiones)
+        added = {}
+        kidx = {k: i for i, k in enumerate(data.get("keys") or [])}
+        for r in char_cards_rows():
+            nk = card_norm(r["name"] or "")
+            key = kidx.get(nk, "k:" + nk) if nk else ("id", r["cid"])
+            for i in (CARD_INDEX.by_norm.get(nk) or []) + [r["cid"]]:
+                cmap.setdefault(i, key)
+            added.setdefault(r["char"], set()).add(key)
         for char, lists in data["characters"].items():
             union = set()
             for keys in lists:
-                decks.append((char, set(keys)))
-                union |= set(keys)
+                ks = set(keys) | added.get(char, set())
+                decks.append((char, ks))
+                union |= ks
             df.update(union)
             unions[char] = union
         n = max(1, len(data["characters"]))
         with self.lock:
             self.decks = decks
             self.union = unions
-            self.map = {int(k): v for k, v in data["map"].items()}
+            self.map = cmap
+            self.ov = ov
             # las cartas que usan muchos personajes (Pot of Greed...) pesan poco
             self.weight = {k: math.log(1 + n / c) for k, c in df.items()}
             self.unseen = math.log(1 + n)
@@ -330,6 +466,11 @@ def update_self():
 
 def updater():
     while True:
+        if URL_BASE:
+            try:
+                update_card_dbs()
+            except Exception as exc:
+                print("No se pudieron actualizar las bases de cartas:", exc, flush=True)
         files = [(CHARS_URL, CHARS)]
         if URL_BASE:
             files += [(URL_BASE + "tiers.json", TIERS), (URL_BASE + "torneos.json", TOURN),
@@ -560,6 +701,10 @@ def init_db():
         # con qué nombre se ve cada jugador (uno de sus nicks); clave: su nombre principal en minúsculas
         con.execute("create table if not exists shown(main text primary key, name text)")
         con.execute("create table if not exists addons_off(code integer primary key)")
+        # personajes: tier cambiado desde /admin y cartas que se le agregan a un personaje (lista, .ydk y detección)
+        con.execute("create table if not exists tier_set(char text primary key, tier text, base text, ts integer)")
+        con.execute("create table if not exists char_cards(char text, cid integer, decks text, section text, "
+                    "name text, type integer, ts integer, primary key(char, cid))")
         # nombre cambiado a mano desde /admin (el torneo conserva su id, así no se pierde nada)
         con.execute("create table if not exists tour_names(tid text primary key, name text)")
         # cómo se juega cada torneo (lo escribe 4RMAss) y los puestos finales puestos a mano (formato libre)
@@ -867,8 +1012,38 @@ K_TOURNAMENT = 2     # los duelos de torneo valen el doble
 START_PLAYER = 1500  # puntos iniciales de cada jugador
 
 
-def tiers_info():
+TIER_SET_V = {"v": 0, "cache": None}
+
+
+def tier_overrides():
+    """Tiers cambiados desde /admin: {personaje: (tier, el que tenía tiers.json al cambiarlo)}."""
+    if TIER_SET_V["cache"] is None or TIER_SET_V["cache"][0] != TIER_SET_V["v"]:
+        try:
+            con = db()  # solo lectura: sin db_lock (se puede llamar desde cualquier parte)
+            try:
+                rows = {r["char"]: (r["tier"], r["base"] or "") for r in con.execute("select * from tier_set")}
+            finally:
+                con.close()
+        except Exception:
+            return {}
+        TIER_SET_V["cache"] = (TIER_SET_V["v"], rows)
+    return TIER_SET_V["cache"][1]
+
+
+def tiers_json():
+    """tiers.json con los tiers cambiados desde /admin. Si después se cambia ese personaje en tiers.json
+    (en GitHub), vale lo de tiers.json."""
     data = load_json(TIERS, {})
+    chars = dict(data.get("personajes") or {})
+    for char, (tier, base) in tier_overrides().items():
+        if (chars.get(char) or "") == base:
+            chars[char] = tier
+    data["personajes"] = chars
+    return data
+
+
+def tiers_info():
+    data = tiers_json()
     points = dict(DEFAULT_POINTS)
     points.update({k: v for k, v in (data.get("puntos") or {}).items() if isinstance(v, (int, float))})
     default = data.get("por_defecto", "B")
@@ -1258,7 +1433,7 @@ def char_alias(name):
         mt = None
     if mt != _CHAR_ALIAS["mtime"]:
         _CHAR_ALIAS.update(mtime=mt, map={str(k).strip().lower(): str(v).strip()
-                                          for k, v in (load_json(TIERS, {}).get("alias") or {}).items()})
+                                          for k, v in (tiers_json().get("alias") or {}).items()})
     al = _CHAR_ALIAS["map"]
     m = re.match(r"(.*?)(\s*(?:\(manga\)|\(anime\)|manga|anime|\sm|\sa))?$", n, re.I)
     base, suf = (m.group(1), m.group(2) or "") if m else (n, "")
@@ -1283,7 +1458,7 @@ def known_char_keys():
                 names = {c for c, _k in CHAR.decks}
         except Exception:
             names = set()
-        names |= set((load_json(TIERS, {}).get("personajes") or {}).keys())
+        names |= set((tiers_json().get("personajes") or {}).keys())
         _KNOWN_CHARS.update(t=time.time(), keys={char_key(n)[0] for n in names if n})
     return _KNOWN_CHARS["keys"]
 
@@ -3274,8 +3449,25 @@ class Decks:
             m = os.path.getmtime(DECKS)
         except OSError:
             return {}
-        if m != self.mtime:
-            self.data, self.mtime = load_json(DECKS, {}), m
+        ov = CHAR_CARDS_V["v"]
+        if m != self.mtime or ov != getattr(self, "ov", None):
+            data = load_json(DECKS, {})
+            names, types = data.setdefault("nombres", {}), data.setdefault("tipos", {})
+            for r in char_cards_rows():
+                only = set(json.loads(r["decks"] or "[]"))
+                for c in data.get("personajes") or []:
+                    if c["nombre"] != r["char"]:
+                        continue
+                    for d in c.get("decks") or []:
+                        if only and d["nombre"] not in only:
+                            continue
+                        if any(r["cid"] == cid for k in ("main", "extra", "side") for cid, _n in d.get(k) or []):
+                            continue
+                        d.setdefault(r["section"] or "main", []).append([r["cid"], 1])
+                names[str(r["cid"])] = r["name"] or names.get(str(r["cid"])) or str(r["cid"])
+                if r["type"] is not None:
+                    types[str(r["cid"])] = r["type"]
+            self.data, self.mtime, self.ov = data, m, ov
         return self.data
 
     def deck(self, ci, di):
@@ -3435,7 +3627,7 @@ def tierlist_html(chars):
     tier, points, _default = tiers_info()
     order = sorted(points, key=lambda t: -points[t])
     live = {c["name"]: c["points"] for c in chars}
-    all_names = set(load_json(TIERS, {}).get("personajes") or {}) | set(live)
+    all_names = set(tiers_json().get("personajes") or {}) | set(live)
 
     def performs(p):
         return next((t for t in order if p >= points[t]), order[-1])
@@ -3522,7 +3714,7 @@ def favorites_html(players, chars, hp, hc):
     su personaje (la misma cuenta que usan los puntos del ranking; no hay empates)."""
     tier, points, default = tiers_info()
     cdata = {}
-    for name in (load_json(TIERS, {}).get("personajes") or {}):
+    for name in (tiers_json().get("personajes") or {}):
         cdata[name] = {"p": points[tier(name)], "t": tier(name)}
     for c in chars:
         cdata[c["name"]] = {"p": c["points"], "t": c["tier"]}
@@ -4079,7 +4271,7 @@ def admin_tournaments_html(duels, tours, allp):
     players = sorted({s["name"] for s in allp} | set(amap.values()), key=str.lower)
     with CHAR.lock:
         chars = {c for c, _k in CHAR.decks}
-    chars = sorted(chars | set((load_json(TIERS, {}).get("personajes") or {}).keys()), key=str.lower)
+    chars = sorted(chars | set((tiers_json().get("personajes") or {}).keys()), key=str.lower)
     cats = sorted({c.get("nombre", "") for c in load_json(SALON, {}).get("categorias") or []}
                   | {t["category"] for t in tours} - {""}, key=str.lower)
 
@@ -4088,7 +4280,7 @@ def admin_tournaments_html(duels, tours, allp):
 
     js = (ADMIN_TOUR_JS.replace("__PL__", json.dumps(players, ensure_ascii=False).replace("</", "<\\/"))
           .replace("__CH__", json.dumps(chars, ensure_ascii=False).replace("</", "<\\/"))
-          .replace("__AL__", json.dumps(load_json(TIERS, {}).get("alias") or {}, ensure_ascii=False).replace("</", "<\\/")))
+          .replace("__AL__", json.dumps(tiers_json().get("alias") or {}, ensure_ascii=False).replace("</", "<\\/")))
     form = f"""<h2 id="torneos">🏆 Crear torneo desde una imagen</h2>
 <p class="sub">Carga la imagen con los participantes y sus personajes: la página lee los nombres y tú los revisas.
 Con «Ver enfrentamientos» ves quién juega contra quién y puedes cambiarlo a mano antes de crear el torneo.</p>
@@ -4750,6 +4942,139 @@ def admin_addons_html():
             'salas que se creen desde ese momento; puedes volver a activarlo cuando quieras.</p>' + "".join(rows))
 
 
+def known_chars():
+    """Personajes que se pueden elegir en /admin: los que el ranking reconoce y los de la página de decks."""
+    with CHAR.lock:
+        names = {c for c, _k in CHAR.decks}
+    names |= {c["nombre"] for c in load_json(DECKS, {}).get("personajes") or []}
+    return sorted(names, key=str.lower)
+
+
+def admin_set_tier(char, tier):
+    tier_of, points, default = tiers_info()
+    if char not in known_chars() and char not in (tiers_json().get("personajes") or {}):
+        return "⚠ Elige un personaje de la lista."
+    if tier not in points:
+        return "⚠ Elige un tier de la lista."
+    base = (load_json(TIERS, {}).get("personajes") or {}).get(char) or ""
+    with db_lock, db() as con:
+        if tier == (base or default):
+            con.execute("delete from tier_set where char=?", (char,))
+        else:
+            con.execute("insert or replace into tier_set(char, tier, base, ts) values(?,?,?,?)",
+                        (char, tier, base, int(time.time())))
+    TIER_SET_V["v"] += 1
+    return f"✅ {char} ahora es tier {tier}."
+
+
+def admin_del_tier(char):
+    with db_lock, db() as con:
+        con.execute("delete from tier_set where char=?", (char,))
+    TIER_SET_V["v"] += 1
+    return f"✅ {char} vuelve al tier de la lista general ({tiers_info()[0](char)})."
+
+
+def admin_add_cards(char, cids, decks=()):
+    """Le agrega cartas a un personaje: salen en la lista de su deck, en el .ydk que se descarga y ya no cuentan
+    como «cartas ajenas» cuando alguien juega con él."""
+    if char not in known_chars():
+        return "⚠ Elige un personaje de la lista."
+    CARD_INDEX.load()
+    done, bad = [], []
+    with db_lock, db() as con:
+        for raw in cids:
+            try:
+                cid = int(str(raw).strip())
+            except ValueError:
+                continue
+            name, typ = CARD_INDEX.info.get(cid, (None, None))
+            if name is None:
+                lab = card_label(cid)
+                if lab.startswith("Carta "):
+                    bad.append(str(cid))
+                    continue
+                name = lab
+            section = "extra" if typ is not None and typ & EXTRA_TYPES else "main"
+            con.execute("insert or replace into char_cards(char, cid, decks, section, name, type, ts) values(?,?,?,?,?,?,?)",
+                        (char, cid, json.dumps(list(decks), ensure_ascii=False), section, name, typ, int(time.time())))
+            done.append(name)
+    char_cards_changed()
+    if not done:
+        return "⚠ No encontré esa carta." + (f" ({', '.join(bad)})" if bad else "")
+    return (f"✅ Agregada{'s' if len(done) > 1 else ''} a {char}: {', '.join(done)}. Ya sale en su lista y en su .ydk, y "
+            f"ya no cuenta como carta ajena." + (f" No encontré: {', '.join(bad)}." if bad else ""))
+
+
+def admin_del_card(char, cid):
+    with db_lock, db() as con:
+        con.execute("delete from char_cards where char=? and cid=?", (char, cid))
+    char_cards_changed()
+    return f"✅ Quitada de {char}: {card_label(cid)}."
+
+
+def admin_chars_html():
+    chars = known_chars()
+    tier_of, points, default = tiers_info()
+    order = sorted(points, key=lambda t: -points[t])
+    base = load_json(TIERS, {}).get("personajes") or {}
+    ov = tier_overrides()
+    cur = {c: tier_of(c) for c in chars}
+    opts = "".join(f'<option value="{html.escape(c)}">{html.escape(c)} · {cur[c]}</option>' for c in chars)
+    topts = "".join(f'<option value="{t}">{t}</option>' for t in order)
+    changed = "".join(
+        f'<div class="duel"><b>{html.escape(c)}</b> <span class="muted">· tier {html.escape(t)} '
+        f'(en la lista general: {html.escape(b or default)})</span><form method="post" action="/admin" style="display:inline">'
+        f'<input type="hidden" name="f" value="{html.escape(c)}"><button class="r" name="a" value="tier_quitar">'
+        f'Volver al de la lista general</button></form></div>'
+        for c, (t, b) in sorted(ov.items(), key=lambda x: x[0].lower()) if (base.get(c) or "") == b)
+    tier_html = (f'<h2 id="tiers">📊 Tier de los personajes</h2><p class="sub">Cambia el tier de un personaje: se aplica al '
+                 f'momento en la tier list y en los puntos. Si después se cambia ese personaje en la lista general '
+                 f'(tiers.json), vale el de la lista general.</p>'
+                 f'<form class="score" method="post" action="/admin"><select name="pj" required>{opts}</select>'
+                 f'<select name="tier">{topts}</select><button name="a" value="tier">Guardar tier</button></form>'
+                 + (f'<h3>Cambiados desde aquí</h3>{changed}' if changed else ""))
+    decks_of = {c["nombre"]: [d["nombre"] for d in c.get("decks") or []]
+                for c in load_json(DECKS, {}).get("personajes") or []}
+    rows = char_cards_rows()
+    added = {}
+    for r in rows:
+        added.setdefault(r["char"], []).append(r)
+    lst = "".join(
+        f'<details class="tours"><summary>{html.escape(c)} ({len(rs)})</summary>' + "".join(
+            f'<form class="score" method="post" action="/admin"><input type="hidden" name="f" '
+            f'value="{html.escape(c + "|" + str(r["cid"]))}"><span>{html.escape(r["name"] or str(r["cid"]))}</span>'
+            f'<span class="muted">{r["cid"]} · {"Extra Deck" if r["section"] == "extra" else "Main Deck"}'
+            f'{" · " + html.escape(", ".join(json.loads(r["decks"] or "[]"))) if json.loads(r["decks"] or "[]") else ""}</span>'
+            f'<button class="r" name="a" value="pj_carta_quitar">Quitar</button></form>' for r in rs) + "</details>"
+        for c, rs in sorted(added.items(), key=lambda x: x[0].lower()))
+    cpts = "".join(f'<option value="{html.escape(c)}">{html.escape(c)}</option>' for c in chars)
+    js = ("<script>(function(){var D=" + json.dumps(decks_of, ensure_ascii=False).replace("</", "<\\/") + ";"
+          "var $=function(i){return document.getElementById(i)},sel=$('pc_pj');"
+          "function decks(){var l=D[sel.value]||[];$('pc_dk').innerHTML=l.length?'<span class=\"muted\">Va en los decks de la '"
+          "+'página:</span> '+l.map(function(n){return '<label class=\"chk\" style=\"display:inline\"><input type=\"checkbox\" '"
+          "+'name=\"deck\" checked value=\"'+n.replace(/\"/g,'&quot;')+'\"> '+n.replace(/</g,'&lt;')+'</label>'}).join(' ')"
+          ":'<span class=\"muted\">No tiene deck en la página: solo cuenta para reconocerlo en los duelos.</span>'}"
+          "sel.onchange=decks;decks();"
+          "function buscar(){var q=$('pc_q').value.trim();if(!q)return;$('pc_res').innerHTML='<p class=\"muted\">Buscando…</p>';"
+          "fetch('/admin/cartas?q='+encodeURIComponent(q),{credentials:'same-origin'}).then(function(r){return r.json()})"
+          ".then(function(j){if(j.error){$('pc_res').innerHTML='<p class=\"errmsg\">'+j.error+'</p>';return}"
+          "if(!j.cartas.length){$('pc_res').innerHTML='<p class=\"muted\">No encontré cartas con ese nombre.</p>';return}"
+          "$('pc_res').innerHTML=j.cartas.map(function(c){return '<div class=\"score\"><span>'+c.nombre.replace(/</g,'&lt;')+"
+          "'</span><span class=\"muted\">'+c.id+' · '+c.tipo+'</span><button type=\"submit\" name=\"cid\" value=\"'+c.id+'\">"
+          "➕ Agregar</button></div>'}).join('')}).catch(function(){$('pc_res').innerHTML='<p class=\"errmsg\">No se pudo buscar.</p>'})}"
+          "$('pc_b').onclick=buscar;$('pc_q').onkeydown=function(e){if(e.key==='Enter'){e.preventDefault();buscar()}}})()</script>")
+    cards_html = (f'<h2 id="cartas_pj">🃏 Cartas de los personajes</h2><p class="sub">Agrégale a un personaje una carta que le '
+                  f'falta: sale en la lista de su deck y en el .ydk que se descarga, y ya no cuenta como «carta ajena» cuando '
+                  f'alguien juega con él (cuentan todas sus versiones: anime, manga u oficial). También puedes hacerlo desde '
+                  f'los duelos con «⚠ Cartas ajenas», con el botón «Agregar estas cartas».</p>'
+                  f'<form method="post" action="/admin" class="nt"><input type="hidden" name="a" value="pj_carta">'
+                  f'<label>Personaje<select name="pj" id="pc_pj" required>{cpts}</select></label><div id="pc_dk"></div>'
+                  f'<label>Carta (nombre o número)<input id="pc_q" maxlength="80" placeholder="Ej.: Super Polymerization">'
+                  f'</label><button type="button" id="pc_b">🔎 Buscar</button><div id="pc_res"></div></form>'
+                  + (f'<h3>Agregadas desde aquí</h3>{lst}' if lst else "") + js)
+    return tier_html + cards_html
+
+
 ADMIN_TABS_JS = """<script>(function(){var secs=[].slice.call(document.querySelectorAll('.adm-sec')),
 tabs=[].slice.call(document.querySelectorAll('.adm-tabs a'));if(!secs.length)return;
 function show(id){secs.forEach(function(s){s.hidden=s.id!==id});tabs.forEach(function(a){a.classList.toggle('on',a.getAttribute('href')==='#'+id)});
@@ -4797,8 +5122,18 @@ def render_admin(params=None):
                  f'<button name="a" value="torneo_duelo">Guardar</button></form>')
         if not cur:
             tform = tour_reasons(d, choosable) + tform
+        addf = ""
+        for side in (0, 1):
+            for i, bad in enumerate(d.get("foreign", [[], []])[side]):
+                ch = d["chars"][side][i][0] if i < len(d["chars"][side]) else None
+                if bad and ch:
+                    addf += (f'<form method="post" action="/admin" class="score"><input type="hidden" name="pj" '
+                             f'value="{html.escape(ch)}"><input type="hidden" name="cids" value="{",".join(map(str, bad))}">'
+                             f'<span class="muted">{html.escape(", ".join(card_label(c) for c in bad[:4]))}'
+                             f'{" y más" if len(bad) > 4 else ""}</span><button name="a" value="pj_cartas">'
+                             f'➕ Agregar estas cartas a {html.escape(ch)}</button></form>')
         items.append(f'<div class="{cls}"><div class="muted">{state}</div>{duel_line(d)}'
-                     f'<form method="post" action="/admin"><input type="hidden" name="f" value="{fid}">{buttons}</form>{tform}</div>')
+                     f'<form method="post" action="/admin"><input type="hidden" name="f" value="{fid}">{buttons}</form>{addf}{tform}</div>')
     signs = []
     for t in tournaments_info():
         if t["open"] and t["signups"]:
@@ -4824,7 +5159,8 @@ def render_admin(params=None):
                 f'<details><summary class="muted">Ver los duelos anulados</summary>{ann_html}</details>') if annulled else ""
     n_ann = len(annulled)
     tabs = [("sec-duelos", "🎮 Duelos"), ("sec-anulados", f"↩ Anulados ({n_ann})"), ("sec-torneos", "🏆 Torneos"),
-            ("sec-jugadores", "👥 Jugadores"), ("sec-efectos", "✨ Efectos del server"), ("sec-herramientas", "🧰 Herramientas")]
+            ("sec-jugadores", "👥 Jugadores"), ("sec-personajes", "🎭 Personajes"), ("sec-efectos", "✨ Efectos del server"),
+            ("sec-herramientas", "🧰 Herramientas")]
     nav = '<nav class="adm-tabs">' + "".join(f'<a href="#{i}">{html.escape(t)}</a>' for i, t in tabs) + "</nav>"
     ann_sec = ann_html.replace('<details><summary class="muted">Ver los duelos anulados</summary>', "").replace("</details>", "") \
         if annulled else '<h2 id="anulados">Duelos anulados</h2><p class="sub">No hay duelos anulados.</p>'
@@ -4838,6 +5174,7 @@ en la pestaña «↩ Anulados», desde donde los puedes restaurar.</p>
 <section class="adm-sec" id="sec-anulados">{ann_sec}</section>
 <section class="adm-sec" id="sec-torneos">{signs_html}{admin_tournaments_html(all_duels, all_tours, _allp)}{admin_robo_html(all_duels, all_tours)}{admin_names_html(all_tours)}</section>
 <section class="adm-sec" id="sec-jugadores">{admin_nicks_html(_allp)}</section>
+<section class="adm-sec" id="sec-personajes">{admin_chars_html()}</section>
 <section class="adm-sec" id="sec-efectos">{admin_addons_html()}</section>
 <section class="adm-sec" id="sec-herramientas"><h2>🧰 Herramientas</h2>
 <p><a class="dl" href="/creador">🎴 Creador de cartas manga</a></p>
@@ -5013,6 +5350,22 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 self.send_html(page("<p>El creador de cartas todavía no se ha descargado del repositorio. "
                                     "Prueba en unos minutos.</p>"), 503)
+        elif path == "/admin/cartas":  # buscador de cartas para agregarlas a un personaje
+            if not self.authorized():
+                return self.ask_auth()
+            if not CARD_INDEX.ready():
+                if URL_BASE:
+                    threading.Thread(target=update_card_dbs, kwargs={"force": True}, daemon=True).start()
+                res = {"error": "Todavía estoy bajando la base de cartas. Prueba de nuevo en un minuto."}
+            else:
+                res = {"cartas": CARD_INDEX.search((params.get("q") or [""])[0])}
+            data = json.dumps(res, ensure_ascii=False).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
         elif path == "/admin/respaldo":
             if not self.authorized():
                 return self.ask_auth()
@@ -5122,6 +5475,18 @@ class Handler(BaseHTTPRequestHandler):
             msg, anchor = admin_rename_tour(f, (form.get("nombre") or [""])[0]), "#nombres"
         elif a == "numerar" and f:
             msg, anchor = admin_number_editions(f), "#nombres"
+        elif a == "tier":
+            msg, anchor = admin_set_tier((form.get("pj") or [""])[0], (form.get("tier") or [""])[0]), "#tiers"
+        elif a == "tier_quitar" and f:
+            msg, anchor = admin_del_tier(f), "#tiers"
+        elif a == "pj_carta":
+            msg, anchor = admin_add_cards((form.get("pj") or [""])[0], form.get("cid") or [],
+                                          [x for x in form.get("deck") or [] if x]), "#cartas_pj"
+        elif a == "pj_cartas":
+            msg, anchor = admin_add_cards((form.get("pj") or [""])[0], (form.get("cids") or [""])[0].split(",")), "#cartas_pj"
+        elif a == "pj_carta_quitar" and "|" in f:
+            ch_, _, cid_ = f.rpartition("|")
+            msg, anchor = (admin_del_card(ch_, int(cid_)) if cid_.isdigit() else "⚠ No encontré esa carta."), "#cartas_pj"
         elif a in ("compl_on", "compl_off") and f:
             msg, anchor = admin_addon(f, a == "compl_on"), "#efectos"
         elif a == "torneo_duelo" and f:
@@ -5175,6 +5540,7 @@ def restore_previous(exc):
 def main():
     try:
         init_db()
+        CARD_INDEX.load()
         write_addons_off()
         load_nicks()
         CHAR.load()
