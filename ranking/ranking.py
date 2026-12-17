@@ -65,7 +65,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.53"
+VERSION = "3.54"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -890,7 +890,7 @@ def parse_day(s, end=False):
 
 FORMAT_LABELS = {"liga": "Liga", "eliminacion": "Eliminación directa", "grupos": "Fase de grupos",
                  "grupos+eliminacion": "Fase de grupos y eliminatoria", "champions": "Formato Champions",
-                 "libre": "Formato libre"}
+                 "libre": "Formato libre", "doble": "Doble eliminación"}
 
 
 def norm_format(f):
@@ -899,6 +899,8 @@ def norm_format(f):
         return "champions"
     if "libre" in f:
         return "libre"
+    if "doble" in f or "double" in f:
+        return "doble"
     if "grup" in f and "elim" in f:
         return "grupos+eliminacion"
     if "grup" in f:
@@ -1556,6 +1558,7 @@ def stats(duels, start=None, end=None):
         t["wchars"] = {}  # personaje con el que ganó su último duelo del torneo cada jugador
         t["lchars"] = {}  # personaje con el que jugó su último duelo del torneo cada jugador (podio)
         t["pairs"] = Counter()
+        t["plog"] = {}  # doble eliminación: ganador de cada duelo de cada pareja, en orden
         t["gtables"] = {g: {} for g in t["groups"]}
         for u in t["everyone"]:
             row(t["table"], u.lower(), u)
@@ -1668,11 +1671,12 @@ def stats(duels, start=None, end=None):
                         fx["res"] = "b"
                     elif t["bo"] == 1 and fx["d"]:
                         fx["res"] = "d"
-            elif t["format"] in ("eliminacion", "grupos+eliminacion", "champions"):
+            elif t["format"] in ("eliminacion", "grupos+eliminacion", "champions", "doble"):
                 d["phase"] = "Eliminatoria"
                 if d["final"] in (0, 1):
                     w_, l_ = (units[0], units[1]) if d["final"] == 0 else (units[1], units[0])
                     t["pairs"][(w_.lower(), l_.lower())] += 1
+                    t["plog"].setdefault(frozenset((w_.lower(), l_.lower())), []).append(w_.lower())
 
     def finish(table, by_points=True):
         rows = list(table.values())
@@ -1722,6 +1726,12 @@ def stats(duels, start=None, end=None):
             t["bracket"], champ = bracket(t, seeds)
             if champ and not t["champion"]:
                 t["auto_champion"] = champ
+        if t["format"] == "doble":
+            de = double_elim(t, list(t["seeds"]))
+            t["de"] = de
+            t["bracket"] = de["wb"] + de["lb"] + ([[de["gf"][-1]]] if de["gf"] else [])
+            if de["champ"] and not t["champion"]:
+                t["auto_champion"] = de["champ"]
     shown = [t for t in tours if (end is None or t["start"] < end) and (start is None or t["end"] > start)]
     return prow, crow, shown
 
@@ -1970,6 +1980,112 @@ def bracket(t, seeds):
     return rounds, champ
 
 
+def de_match(t, a, b, need, st):
+    """Una llave de la doble eliminación. Los duelos de cada pareja se usan en orden: si dos jugadores se vuelven a
+    cruzar (en la llave de perdedores o en la gran final), cuentan los duelos que jugaron después del primer cruce."""
+    m = {"a": a, "b": b, "wa": 0, "wb": 0, "winner": None}
+    if a is None or b is None:
+        return m
+    if a == BYE or b == BYE:
+        m["winner"] = b if a == BYE else a
+        return m
+    key = frozenset((a.lower(), b.lower()))
+    log = (t.get("plog") or {}).get(key, [])
+    i = st["ptr"].get(key, 0)
+    first = key not in st["met"]
+    st["met"].add(key)
+    m["rematch"] = not first
+    while i < len(log) and m["winner"] is None:
+        if log[i] == a.lower():
+            m["wa"] += 1
+        else:
+            m["wb"] += 1
+        i += 1
+        if m["wa"] >= need:
+            m["winner"] = a
+        elif m["wb"] >= need:
+            m["winner"] = b
+    if first:  # el marcador corregido a mano vale para el primer cruce de la pareja
+        ov = score_override(t, a, b)
+        if ov and score_ok(ov[0], ov[1], need, m["winner"], a, b):
+            m["wa"], m["wb"] = ov
+            if m["winner"] is None:
+                m["winner"] = a if m["wa"] >= need else (b if m["wb"] >= need else None)
+    if m["winner"] is not None:
+        st["ptr"][key] = i
+    return m
+
+
+def de_loser(m):
+    if m["winner"] is None:
+        return None
+    if BYE in (m["a"], m["b"]):
+        return BYE
+    return m["b"] if m["winner"] == m["a"] else m["a"]
+
+
+def double_elim(t, seeds):
+    """Doble eliminación: nadie queda fuera hasta perder 2 llaves. Quien pierde en la llave de ganadores baja a la
+    llave de perdedores; quien pierde en la de perdedores queda eliminado. La gran final la juegan el ganador de
+    cada llave; si gana el que viene de la de perdedores, se juega otra final (desempate), porque el otro todavía
+    no había perdido ninguna llave."""
+    size = 1
+    while size < max(2, len(seeds)):
+        size *= 2
+    cur = list(seeds) + [BYE] * (size - len(seeds))
+    need = t["bo"] // 2 + 1
+    st = {"ptr": {}, "met": set()}
+    wb, losers = [], []
+    while len(cur) > 1:
+        ms = [de_match(t, cur[i], cur[i + 1], need, st) for i in range(0, len(cur), 2)]
+        wb.append(ms)
+        losers.append([de_loser(m) for m in ms])
+        cur = [m["winner"] for m in ms]
+    wb_champ = cur[0] if cur else None
+    for k, ms in enumerate(wb):
+        left = len(wb) - k
+        title = ("Final de ganadores" if left == 1 else "Semifinal de ganadores" if left == 2 else
+                 f"Ronda {k + 1} de ganadores")
+        for m in ms:
+            m["label"] = title
+    lb = []
+
+    def lb_round(pairs):
+        ms = [de_match(t, a, b, need, st) for a, b in pairs]
+        lb.append(ms)
+        return [m["winner"] for m in ms]
+
+    lc = losers[0] if losers else []
+    if len(lc) > 1:
+        lc = lb_round([(lc[i], lc[i + 1]) for i in range(0, len(lc), 2)])
+    for r in range(1, len(losers)):
+        lc = lb_round(list(zip(lc, reversed(losers[r]))))  # al revés, para que no se repitan cruces enseguida
+        if r < len(losers) - 1 and len(lc) > 1:
+            lc = lb_round([(lc[i], lc[i + 1]) for i in range(0, len(lc), 2)])
+    lb_champ = lc[0] if lc else BYE
+    for k, ms in enumerate(lb):
+        for m in ms:
+            m["label"] = "Final de perdedores" if k == len(lb) - 1 else f"Ronda {k + 1} de perdedores"
+    gf, champ = [], None
+    if lb_champ == BYE:
+        champ = wb_champ
+    else:
+        m1 = de_match(t, wb_champ, lb_champ, need, st)
+        m1["label"] = "Gran final"
+        gf.append(m1)
+        if m1["winner"] not in (None, BYE):
+            if m1["winner"] == wb_champ:
+                champ = wb_champ
+            else:
+                m2 = de_match(t, wb_champ, lb_champ, need, st)
+                m2["label"] = "Gran final (desempate)"
+                gf.append(m2)
+                champ = m2["winner"]
+    third = de_loser(lb[-1][0]) if lb and lb[-1] else None
+    return {"wb": wb, "lb": lb, "gf": gf, "champ": champ if champ not in (None, BYE) else None,
+            "third": third if third not in (None, BYE) else None}
+
+
 def score_override(t, a, b):
     sc = t.get("scores") or {}
     k = (a.lower(), b.lower())
@@ -2094,6 +2210,14 @@ border:1px solid #3c4878;box-sizing:border-box}
 background:#3a3216;border:1px solid #ffd56b;border-radius:12px}
 .bk-champ small{display:block;color:#ffd56b;font-size:.75rem}.bk-champ b{color:#ffe9a8;font-size:1.05rem}
 .bk-av.big{width:62px;height:62px;border:2px solid #ffd56b}
+.de-cols{display:flex;gap:10px;overflow-x:auto;padding-bottom:8px;-webkit-overflow-scrolling:touch}.de-col{flex:none;width:176px}
+.de-col h4{margin:4px 0;color:#9fb3ff;font-size:.8rem;text-align:center}.de-m{border:1px solid #2a3150;border-radius:8px;margin:6px 0;background:#171c2e;overflow:hidden}
+.de-p{display:flex;align-items:center;gap:5px;padding:4px 6px 4px 4px;font-size:.84rem;min-height:30px}.de-p+.de-p{border-top:1px solid #262d47}
+.de-p .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.de-p b{min-width:12px;text-align:center}
+.de-p .bk-av{width:30px;height:30px}.de-p.w{background:#17291f}.de-p.w .nm{color:#7ee2a1;font-weight:700}.de-p.l{opacity:.62}
+.de-p.tbd{color:#7f88a0;font-style:italic;justify-content:center}
+.de-champ{display:flex;align-items:center;gap:10px;padding:8px 12px;margin:8px 0;background:#3a3216;border:1px solid #ffd56b;border-radius:12px;max-width:340px}
+.de-champ small{display:block;color:#ffd56b;font-size:.75rem}.de-champ b{color:#ffe9a8;font-size:1.05rem}
 .vs{position:relative;display:flex;height:170px;border-radius:14px;overflow:hidden;margin:10px 0 14px;background:#0b0e18;border:1px solid #2a3150;box-shadow:0 6px 24px #0009}
 .vs-side{position:relative;flex:1;overflow:hidden}
 .vs-l{clip-path:polygon(0 0,100% 0,86% 100%,0 100%);margin-right:-7%}
@@ -2463,12 +2587,12 @@ def matchups_html(hc):
             + "".join(trs) + "</table>")
 
 
-def bracket_html(t):
+def bracket_html(t, rounds=None, final_title="Final", champ_box=True):
     """Llaves a dos lados (como un cuadro de torneo): la mitad de arriba entra por la izquierda, la de abajo por la
     derecha y los dos finalistas se encuentran en el centro. Las líneas unen cada llave con la siguiente ronda y el
     camino del ganador va en verde."""
     names = {1: "Final", 2: "Semifinal", 4: "Cuartos de final", 8: "Octavos de final", 16: "Dieciseisavos"}
-    rounds = t["bracket"]
+    rounds = rounds if rounds is not None else t["bracket"]
     if not rounds:
         return ""
     pchars = t.get("pchars") or {}
@@ -2503,7 +2627,7 @@ def bracket_html(t):
     else:
         yf = TOP + H / 2
         height = yf + H / 2 + 8
-    champ = rounds[-1][0]["winner"]
+    champ = rounds[-1][0]["winner"] if champ_box else None
     need = H / 2 + 30 + 92  # sitio sobre la final para el campeón
     if champ not in (None, BYE) and yf < need:
         d = need - yf
@@ -2545,11 +2669,11 @@ def bracket_html(t):
     fm = rounds[-1][0]
     xl = S * (W + C)
     xr = xl + W + CF
-    heads.append(f'<div class="bk-h fin" style="left:{xl}px;top:{yf - H / 2 - 26:.0f}px;width:{2 * W + CF}px">Final</div>')
+    heads.append(f'<div class="bk-h fin" style="left:{xl}px;top:{yf - H / 2 - 26:.0f}px;width:{2 * W + CF}px">{final_title}</div>')
     boxes.append(slot(fm["a"], fm["wa"], fm["winner"], xl, yf, "L"))
     boxes.append(slot(fm["b"], fm["wb"], fm["winner"], xr, yf, "R"))
     lines.append(f"M{xl + W} {yf:.0f}H{xr}")
-    if fm["winner"] not in (None, BYE):
+    if champ_box and fm["winner"] not in (None, BYE):
         ch = pchars.get(fm["winner"].lower())
         pic = avatar(ch, "bk-av big") if ch else ""
         boxes.append(f'<div class="bk-champ" style="left:{xl}px;top:{yf - H / 2 - 30 - 88:.0f}px;width:{2 * W + CF}px">'
@@ -2560,6 +2684,53 @@ def bracket_html(t):
            f'<p class="bk-tip w{width}">↔ Desliza a los lados para ver todo el cuadro.</p>')
     return (f'{tip}<div class="bk-wrap"><div class="bk" style="width:{width}px;height:{height:.0f}px">'
             f'{svg}{"".join(heads)}{"".join(boxes)}</div></div>')
+
+
+def de_player(p, w, win, pchars, bye=False):
+    if p is None:
+        return '<div class="de-p tbd"><span class="nm">Por definir</span></div>'
+    if p == BYE:
+        return '<div class="de-p tbd"><span class="nm">—</span></div>'
+    cls = " w" if win == p else (" l" if win else "")
+    ch = pchars.get(p.lower())
+    pic = avatar(ch, "bk-av") if ch else '<span class="bk-av ini">?</span>'
+    return (f'<div class="de-p{cls}" title="{html.escape(p + (f" · {ch}" if ch else ""))}">{pic}'
+            f'<span class="nm">{html.escape(p)}</span><b>{"" if bye else w}</b></div>')
+
+
+def de_cols_html(rounds, pchars):
+    cols = []
+    for rnd in rounds:
+        if not rnd:
+            continue
+        ms = "".join(f'<div class="de-m">{de_player(m["a"], m["wa"], m["winner"], pchars, BYE in (m["a"], m["b"]))}'
+                     f'{de_player(m["b"], m["wb"], m["winner"], pchars, BYE in (m["a"], m["b"]))}</div>' for m in rnd)
+        cols.append(f'<div class="de-col"><h4>{html.escape(rnd[0].get("label", ""))}</h4>{ms}</div>')
+    return f'<div class="de-cols">{"".join(cols)}</div>'
+
+
+def double_html(t):
+    de = t.get("de")
+    if not de:
+        return ""
+    pc = t.get("pchars") or {}
+    need = t["bo"] // 2 + 1
+    parts = [f'<h2>Doble eliminación</h2><p class="sub">Al mejor de {t["bo"]}: gana la llave quien gane {need} '
+             f'duelo(s) primero. Nadie queda fuera hasta perder 2 llaves: quien pierde en la llave de ganadores baja '
+             f'a la llave de perdedores, y quien pierde en la de perdedores queda eliminado. La gran final la juegan '
+             f'el ganador de cada llave; si gana el que viene de la de perdedores, se juega una final más (desempate), '
+             f'porque el otro todavía no había perdido ninguna llave.</p>',
+             '<h3>🏅 Llave de ganadores</h3>' + bracket_html(t, de["wb"], "Final de ganadores", False)]
+    if de["lb"]:
+        parts.append('<h3>🔻 Llave de perdedores</h3>' + de_cols_html(de["lb"], pc))
+    if de["gf"]:
+        parts.append('<h3>🏆 Gran final</h3>' + de_cols_html([[m] for m in de["gf"]], pc))
+    champ = de["champ"]
+    if champ:
+        ch = pc.get(champ.lower())
+        pic = avatar(ch, "bk-av big") if ch else ""
+        parts.append(f'<div class="de-champ">{pic}<div><small>🏆 Campeón</small><b>{html.escape(champ)}</b></div></div>')
+    return "".join(parts)
 
 
 def tour_champion(t):
@@ -2637,6 +2808,8 @@ def tournament_body(t):
                      f'{t["bo"] // 2 + 1} duelo(s) primero.</p>{bracket_html(t)}')
     if t["format"] == "champions":
         parts.append(champions_html(t))
+    if t["format"] == "doble":
+        parts.append(double_html(t))
     if t.get("robo"):
         parts.append(robo_html(t))
     if t["format"] == "liga":
@@ -2787,6 +2960,9 @@ def tour_podium(t):
     taken = {champ.lower(), second.lower()}
     rest = sorted((r for r in t["rows"] if r["total"] and r["name"].lower() not in taken),
                   key=lambda r: (-r["tpts"], -r["w"], r["turns"], r["name"].lower()))
+    third = (t.get("de") or {}).get("third")
+    if third and third.lower() not in taken:
+        rest = [r for r in rest if r["name"].lower() == third.lower()] + [r for r in rest if r["name"].lower() != third.lower()]
     out = [["🥇", champ, [c for _n, c in champ_chars(t) if c]]]
     if second:
         out.append(["🥈", second, place_chars(t, second)])
@@ -3785,8 +3961,8 @@ function draw(){var h='',v=$('t_vista');
   v.innerHTML=h;$('t_resort').onclick=function(){$('t_prev').click()};return}
  if(PV.formato==='liga'){h='<p class="sub">Liga: todos contra todos.</p><p>'+PV.jugadores.map(lab).join(', ')+'</p>'}
  else if(PV.formato==='libre'){h='<p class="sub">Formato libre: se juega como lo expliques en «Cómo se juega». La página cuenta todos los duelos del torneo en una tabla general y tú pones los puestos finales.</p><p>'+PV.jugadores.map(lab).join(', ')+'</p>'}
- else if(PV.formato==='eliminacion'){var S=PV.orden,n=S.length,ok=n>=2&&!(n&(n-1));
-  h='<p class="sub"><b>'+(ok&&RN[n]||'Primera ronda')+'</b> · '+gana()+' pasa a la siguiente ronda.</p>';
+ else if(PV.formato==='eliminacion'||PV.formato==='doble'){var S=PV.orden,n=S.length,ok=n>=2&&!(n&(n-1));
+  h='<p class="sub"><b>'+(ok&&RN[n]||'Primera ronda')+'</b> · '+gana()+' pasa a la siguiente ronda.'+(PV.formato==='doble'?' Doble eliminación: quien pierde baja a la llave de perdedores; queda fuera al perder 2 llaves.':'')+'</p>';
   for(var i=0;i<n;i+=2){var a=S[i],b=S[i+1],note=(!a&&!b)?'<div class="muted">Llave vacía: elige un jugador (su rival de antes pasará directo) o '+
    '<button type="button" class="r" data-del="'+i+'">quítala</button></div>':((!a||!b)?'<div class="muted">→ '+esc(a||b)+' pasa directo</div>':'');
    h+='<div class="duel"><b>Llave '+(i/2+1)+'</b><div class="score">'+sel(a,i,1)+' <b>vs</b> '+sel(b,i+1,1)+'</div>'+note+'</div>'}
@@ -3799,8 +3975,8 @@ function draw(){var h='',v=$('t_vista');
  [].forEach.call(v.querySelectorAll('select'),function(s){s.onchange=function(){swap(s.getAttribute('data-k'),s.value)}});
  var am=$('t_addm');if(am)am.onclick=function(){PV.orden.push('','');draw()};
  [].forEach.call(v.querySelectorAll('[data-del]'),function(x){x.onclick=function(){PV.orden.splice(+x.getAttribute('data-del'),2);draw()}})}
-function cell(k){if(PV.formato==='eliminacion')return [PV.orden,+k];var p=k.split('|');return [PV.orden[p[0]],+p[1]]}
-function keys(){if(PV.formato==='eliminacion')return PV.orden.map(function(_,i){return String(i)});
+function cell(k){if(PV.formato==='eliminacion'||PV.formato==='doble')return [PV.orden,+k];var p=k.split('|');return [PV.orden[p[0]],+p[1]]}
+function keys(){if(PV.formato==='eliminacion'||PV.formato==='doble')return PV.orden.map(function(_,i){return String(i)});
  var r=[];Object.keys(PV.orden).forEach(function(g){PV.orden[g].forEach(function(_,i){r.push(g+'|'+i)})});return r}
 function swap(k,val){var c=cell(k),old=c[0][c[1]];if(old===val)return;
  var j=keys().filter(function(x){if(x===k)return false;var d=cell(x);return d[0][d[1]]===val})[0];
@@ -3877,7 +4053,7 @@ $('t_img2').onchange=function(){var f=this.files[0];if(!f)return;ocr(f,function(
   else{st('No pude leer enfrentamientos en la imagen. Prueba con una imagen más clara (un enfrentamiento por línea, por ejemplo «Luisy - Yugi vs Lucius - Kaiba»).');return}
   clear();people.forEach(function(r){row(r[0],r[1])});
   if(gk.length){if($('t_fmt').value.indexOf('grupos')<0)$('t_fmt').value='grupos';$('t_ng').value=gk.length}
-  else $('t_fmt').value='eliminacion';
+  else if($('t_fmt').value!=='doble')$('t_fmt').value='eliminacion';
   fmt();
   var pc={};people.forEach(function(r){if(r[1])pc[r[0]]=r[1]});
   PV={formato:$('t_fmt').value,orden:orden,jugadores:people.map(function(r){return r[0]}),personajes:pc};draw();
@@ -3890,7 +4066,7 @@ $('t_fmt').onchange=function(){fmt();drop()};fmt();$('t_ng').oninput=drop;$('t_p
 $('nt').onsubmit=function(){var d=payload();
  if(d.participantes.length<2){st('Hacen falta al menos 2 participantes.');return false}
  if(PV&&PV.formato===d.formato&&PV.formato!=='liga'&&PV.formato!=='libre'){var n=PV.orden.length;
-  if(PV.formato==='eliminacion'&&(n<2||(n&(n-1)))){st('Para eliminación directa tiene que haber 1, 2, 4, 8 o 16 llaves.');return false}
+  if((PV.formato==='eliminacion'||PV.formato==='doble')&&(n<2||(n&(n-1)))){st('Para eliminación tiene que haber 1, 2, 4, 8 o 16 llaves.');return false}
   d.orden=PV.orden}
  $('datos').value=JSON.stringify(d);return true};
 })();
@@ -3921,7 +4097,7 @@ Con «Ver enfrentamientos» ves quién juega contra quién y puedes cambiarlo a 
 <label>Nombre del torneo<input id="t_nombre" required maxlength="60"></label>
 <label>Categoría (apartado del Salón de la Fama)<input id="t_cat" list="l_cat" maxlength="60"></label>
 <label class="chk"><input type="checkbox" id="t_robo"> Modalidad 🃏 Robo de cartas (por cada match ganado, el ganador se queda con 1 carta del deck del que perdió)</label>
-<label>Formato<select id="t_fmt"><option value="eliminacion">Eliminación directa</option><option value="liga">Liga</option>
+<label>Formato<select id="t_fmt"><option value="eliminacion">Eliminación directa</option><option value="doble">Doble eliminación</option><option value="liga">Liga</option>
 <option value="grupos">Fase de grupos</option><option value="grupos+eliminacion">Fase de grupos y eliminatoria</option>
 <option value="champions">Formato Champions (fase liga y eliminatoria)</option>
 <option value="libre">Formato libre (lo explicas tú abajo)</option></select></label>
@@ -3972,7 +4148,7 @@ placeholder="Ej.: Fase 1: todos contra todos al mejor de 3. Pasan los 4 primeros
             return ""
         head = '<details><summary class="muted">➕ Agregar participante</summary>'
         extra = ""
-        if t["format"] == "eliminacion":
+        if t["format"] in ("eliminacion", "doble"):
             libres = free_slots(t)
             if not libres:
                 return (head + '<p class="muted">No hay lugares libres: todas las llaves de la primera ronda ya tienen '
@@ -4005,14 +4181,14 @@ placeholder="Ej.: Fase 1: todos contra todos al mejor de 3. Pasan los 4 primeros
         items = []
         for rnd in t["bracket"]:
             for m in rnd:
-                if m["a"] in (None, BYE) or m["b"] in (None, BYE):
+                if m["a"] in (None, BYE) or m["b"] in (None, BYE) or m.get("rematch"):
                     continue
                 key = f'{t["id"]}|{m["a"].lower()}|{m["b"].lower()}'
                 has = score_override(t, m["a"], m["b"]) is not None
                 quit_ = '<button class="r" name="a" value="quitar_marcador">Quitar</button>' if has else ""
                 items.append(
                     f'<form class="score" method="post" action="/admin"><input type="hidden" name="f" value="{html.escape(key)}">'
-                    f'<span class="muted">{names.get(len(rnd), "Ronda")}</span><b>{html.escape(m["a"])}</b>'
+                    f'<span class="muted">{html.escape(m.get("label") or names.get(len(rnd), "Ronda"))}</span><b>{html.escape(m["a"])}</b>'
                     f'<input type="number" name="wa" min="0" max="{need}" value="{m["wa"]}"> - '
                     f'<input type="number" name="wb" min="0" max="{need}" value="{m["wb"]}"><b>{html.escape(m["b"])}</b>'
                     f'<button name="a" value="marcador">Guardar</button>{quit_}</form>')
@@ -4114,7 +4290,7 @@ def arrange_tournament(fmt, people, d, pts):
         out["partidos_por_jugador"] = per
         if len(ranked) >= 4 and per >= 1:
             out["cruces"], out["bombos"] = champions_draw(ranked, per)
-    elif fmt == "eliminacion":
+    elif fmt in ("eliminacion", "doble"):
         out["participantes"] = seeded_slots(ranked)
     else:
         try:
@@ -4133,14 +4309,14 @@ def arrange_tournament(fmt, people, d, pts):
 def manual_order(fmt, names, order, amap):
     """Valida los enfrentamientos cambiados a mano en la vista previa. Devuelve (campos, error)."""
     want = {n.lower() for n in names}
-    if fmt == "eliminacion":
+    if fmt in ("eliminacion", "doble"):
         slots = [pname(str(x).strip(), amap) if str(x).strip() else "" for x in (order or [])]
         size = len(slots)
         got = [x.lower() for x in slots if x]
         if len(got) != len(set(got)) or set(got) != want:
             return None, "⚠ Los enfrentamientos no coinciden con los participantes: revisa que cada jugador esté una sola vez."
         if size < 2 or size & (size - 1):
-            return None, "⚠ En eliminación directa tiene que haber 1, 2, 4, 8 o 16 llaves."
+            return None, "⚠ En eliminación tiene que haber 1, 2, 4, 8 o 16 llaves."
         if any(not slots[i] and not slots[i + 1] for i in range(0, size, 2)):
             return None, "⚠ Hay una llave sin ningún jugador: pon a alguien en ella."
         return {"participantes": slots}, None
@@ -4203,7 +4379,7 @@ def admin_preview(raw):
                 "texto": champions_text(len(ranked), per, arr["bombos"]) + note, "jugadores": ranked,
                 "puntos": {n: round(pts.get(n.lower(), START_PLAYER)) for n in ranked},
                 "personajes": {n: c for n, c in people if c}}
-    return {"formato": fmt, "orden": arr.get("participantes") if fmt == "eliminacion" else arr.get("grupos"),
+    return {"formato": fmt, "orden": arr.get("participantes") if fmt in ("eliminacion", "doble") else arr.get("grupos"),
             "jugadores": ranked, "puntos": {n: round(pts.get(n.lower(), START_PLAYER)) for n in ranked},
             "personajes": {n: c for n, c in people if c}}
 
@@ -4390,7 +4566,7 @@ para el mismo jugador. En «Se ve como» eliges con cuál de sus nombres aparece
 def free_slots(t):
     """Eliminación directa: lugares libres de la primera ronda donde puede entrar alguien que llega tarde.
     Devuelve [(índice del lugar, rival que tenía pase directo)], solo si ese rival todavía no jugó la 2.ª ronda."""
-    if t["format"] != "eliminacion":
+    if t["format"] not in ("eliminacion", "doble"):
         return []
     seeds = list(t["seeds"])
     size = 1
@@ -4433,7 +4609,7 @@ def admin_tour_add(tid, form):
         t = json.loads(row[0])
         fmt = norm_format(t.get("formato"))
         where = ""
-        if fmt == "eliminacion":
+        if fmt in ("eliminacion", "doble"):
             libres = dict(free_slots(info))
             try:
                 i = int(g1("lugar"))
