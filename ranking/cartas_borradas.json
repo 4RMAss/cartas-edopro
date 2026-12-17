@@ -1014,6 +1014,51 @@
     "str15": "",
     "str16": ""
    }
+  },
+  {
+   "id": 276448191,
+   "nombre": "Performapal Rolling Sambaa (Manga)",
+   "fecha": "2026-12-17",
+   "commit": "dd2a889e2955cdfbe34550848719c12c5973aa41",
+   "script": "6f5c93642029b31dca955ec83827f4e0696126e2",
+   "imagenes": {
+    "pics/276448191.jpg": "90b28a4378bc142b11e458899bac4941b5c2e5cf"
+   },
+   "imagen_a": null,
+   "datas": {
+    "id": 276448191,
+    "ot": 4,
+    "alias": 0,
+    "setcode": 159,
+    "type": 16777249,
+    "atk": 300,
+    "def": 800,
+    "level": 50528259,
+    "race": 1,
+    "attribute": 1,
+    "category": 0
+   },
+   "texts": {
+    "id": 276448191,
+    "name": "Performapal Rolling Sambaa (Manga)",
+    "desc": "[ Pendulum Effect ]\r\n\r\n----------------------------------------\r\n[ Monster Effect ]\r\nOnce per turn, when an opponent’s monster declares an attack, you can change this card’s battle position; negate that attack. Once per turn, when you would take battle damage, you can banish 1 Spell/Trap Card from your Graveyard to reduce the damage you would take from that battle to zero.\r\n4RMAss",
+    "str1": "Negate attack",
+    "str2": "Reduce damage to 0",
+    "str3": "",
+    "str4": "",
+    "str5": "",
+    "str6": "",
+    "str7": "",
+    "str8": "",
+    "str9": "",
+    "str10": "",
+    "str11": "",
+    "str12": "",
+    "str13": "",
+    "str14": "",
+    "str15": "",
+    "str16": ""
+   }
   }
  ]
 }
