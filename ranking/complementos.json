@@ -48,6 +48,12 @@
    "carta": "Sphere Field",
    "personaje": "",
    "efecto": "Al empezar el Duelo se activa sola desde el Deck o la mano (si estaba en la mano, robas 1 carta en su lugar). No la afectan los efectos de otras cartas y no puede ser objetivo de efectos de cartas."
+  },
+  {
+   "id": 511009189,
+   "carta": "Mystic Revolution",
+   "personaje": "Blair",
+   "efecto": "Corrige el error de su script (no se podía activar): tributa un «Mystic Baby» boca arriba e invoca, desde la mano, el Deck o el Cementerio, el monstruo que nombra su texto (p. ej. Mystic Dragon), como dice la carta."
   }
  ]
 }
