@@ -193,6 +193,8 @@ footer{margin-top:28px;color:var(--muted);font-size:.76rem;border-top:1px solid 
             <div class="field"><label for="layout">Diseño del monstruo</label>
               <select id="layout"><option value="manga">Manga: texto + ATK/DEF</option><option value="boxes">Cuadros grandes ATK/DEF</option></select></div>
             <label class="chip" id="showAttrWrap" style="align-self:flex-end"><input type="checkbox" id="showAttr"><span>Mostrar atributo</span></label>
+            <label class="chip" style="align-self:flex-end"><input type="checkbox" id="pendM"><span>Péndulo</span></label>
+            <div class="field" id="scaleMWrap" style="flex:0 0 90px"><label for="scaleM">Escala</label><input id="scaleM" type="text" inputmode="numeric" maxlength="2"></div>
           </div>
           <div class="field" id="levelField">
             <label for="level" id="levelLbl">Nivel</label>
@@ -485,11 +487,18 @@ const animeArtBox = () => {
   if (lay === 'dm') { const T = tplFrame(fr, pend); if (T) return dmPrep(T).box; }
   return lay === 'ocg1' ? OCG1_ART : pend ? ANIME_ART_P : ANIME_ART;
 };
-const artBox = () => state.mode === 'anime' ? animeArtBox()
-  : isSpellTrap(state.frame) ? SPELL_ART
+const mangaArtBox = () => isSpellTrap(state.frame) || state.frame === 'skill' ? SPELL_ART
   : isMangaNormal() ? MANGA_ART_N
   : state.layout === 'manga' ? (state.desc.trim() ? MANGA_ART_D : MANGA_ART)
   : (state.desc.trim() ? DESC_ART : ART);
+// manga Pendulum monsters: the art never comes closer than x=118 to the edges, so the scales fit at its sides
+const PEND_SIDE = 118;
+const mangaPend = () => state.pend && !isSpellTrap(state.frame) && state.frame !== 'skill';
+const artBox = () => {
+  if (state.mode === 'anime') return animeArtBox();
+  const B = mangaArtBox();
+  return mangaPend() && B.x < PEND_SIDE ? { x: PEND_SIDE, y: B.y, w: B.w - 2 * (PEND_SIDE - B.x), h: B.h } : B;
+};
 
 const FRAMES = {
   normal: { label: 'Normal',  c1: '#ecc965', c2: '#c4952c', sw: '#d9b04a' },
@@ -1453,6 +1462,7 @@ function drawMangaMonster(ctx, S, opts, F, bw, INK) {
   ctx.strokeStyle = '#fbfbf7'; ctx.lineWidth = 4; ctx.strokeRect(B.x - 11, B.y - 11, B.w + 22, B.h + 22);
   const img = opts.noArt ? SAMPLE_ART : (art_img() || SAMPLE_ART);
   ctx.drawImage(renderArt(S, img, B), B.x, B.y, B.w, B.h);
+  drawMangaScales(ctx, B, bw, INK);
 
   // short description, plain text under the art
   if (isMangaNormal()) { drawStackedStats(ctx, SER, INK, cond); return; }
@@ -1474,6 +1484,26 @@ function drawMangaMonster(ctx, S, opts, F, bw, INK) {
   ctx.font = `700 92px ${SER}`; ctx.fillStyle = INK;
   cond(`ATK/${state.atk || '0'}`, 104, 1408, 380, 'left', .78);
   cond(state.frame === 'link' ? `LINK-${linkCount()}` : `DEF/${state.def || '0'}`, 896, 1408, 380, 'right', .78);
+}
+
+// Pendulum scales at both sides of the art (manga): blue gem on the left, red on the right, the scale number under each
+function drawMangaScales(ctx, B, bw, INK) {
+  if (!mangaPend()) return;
+  const SER = '"Tinos", "Noto Serif JP", "Times New Roman", Times, serif', sc = String(state.scale ?? '');
+  const lx = (26 + B.x - 20) / 2, rx = (W - 26 + B.x + B.w + 20) / 2, gy = B.y + B.h / 2 - 48, ny = B.y + B.h / 2 + 52;
+  const gem = (cx, left) => {
+    const hw = 25, hh = 32;
+    ctx.beginPath(); ctx.moveTo(cx, gy - hh); ctx.lineTo(cx + hw, gy); ctx.lineTo(cx, gy + hh); ctx.lineTo(cx - hw, gy); ctx.closePath();
+    if (bw) ctx.fillStyle = left ? '#fbfbf7' : INK;
+    else { const g = ctx.createLinearGradient(cx - hw, gy - hh, cx + hw, gy + hh); g.addColorStop(0, left ? '#8ad0ff' : '#ff9a9a'); g.addColorStop(1, left ? '#1a4fb8' : '#b8121a'); ctx.fillStyle = g; }
+    ctx.fill(); ctx.lineJoin = 'miter'; ctx.lineWidth = 4; ctx.strokeStyle = INK; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx - hw, gy); ctx.lineTo(cx + hw, gy); ctx.moveTo(cx, gy - hh); ctx.lineTo(cx, gy + hh);
+    ctx.lineWidth = 1.6; ctx.strokeStyle = bw ? (left ? INK : '#fbfbf7') : 'rgba(255,255,255,.6)'; ctx.stroke();
+  };
+  gem(lx, true); gem(rx, false);
+  ctx.fillStyle = INK; ctx.font = `700 70px ${SER}`; ctx.textAlign = 'center';
+  for (const x of [lx, rx]) { const w = ctx.measureText(sc).width, k = Math.min(1, 66 / Math.max(1, w)); ctx.save(); ctx.translate(x, ny); ctx.scale(k, 1); ctx.fillText(sc, 0, 0); ctx.restore(); }
+  ctx.textAlign = 'left';
 }
 
 // Normal monsters: ATK over DEF, stacked in the lower-right corner
@@ -1572,6 +1602,7 @@ function drawCard(ctx, S, opts = {}) {
   ctx.strokeStyle = '#bdbdbd'; ctx.lineWidth = 3; ctx.strokeRect(art.x - 9, art.y - 9, art.w + 18, art.h + 18);
   const img = opts.noArt ? SAMPLE_ART : (art_img() || SAMPLE_ART);
   ctx.drawImage(renderArt(S, img, art), art.x, art.y, art.w, art.h);
+  if (!st) drawMangaScales(ctx, art, bw, INK);
 
   const drawTextBox = (tb, placeholder) => {
     ctx.fillStyle = '#fbfbf8'; ctx.fillRect(tb.x, tb.y, tb.w, tb.h);
@@ -1660,6 +1691,8 @@ function syncUI() {
   if ($('race').value !== state.race) $('race').value = state.race;
   $('effTok').checked = state.effTok; $('tuner').checked = state.tuner; $('pend').checked = state.pend;
   if ($('scale').value !== String(state.scale)) $('scale').value = state.scale;
+  $('pendM').checked = state.pend; $('scaleMWrap').hidden = !state.pend;
+  if ($('scaleM').value !== String(state.scale)) $('scaleM').value = state.scale;
   if ($('pendDesc').value !== state.pendDesc) $('pendDesc').value = state.pendDesc;
   if ($('setCode').value !== state.setCode) $('setCode').value = state.setCode;
   $('showPass').checked = state.showPass;
@@ -1932,7 +1965,8 @@ $('race').addEventListener('input', e => update({ race: e.target.value }));
 $('effTok').addEventListener('change', e => update({ effTok: e.target.checked }));
 $('tuner').addEventListener('change', e => update({ tuner: e.target.checked }));
 $('pend').addEventListener('change', e => update({ pend: e.target.checked }));
-$('scale').addEventListener('input', e => { const v = e.target.value.replace(/[^0-9?]/g, ''); if (v !== e.target.value) e.target.value = v; update({ scale: v }); });
+['scale', 'scaleM'].forEach(id => $(id).addEventListener('input', e => { const v = e.target.value.replace(/[^0-9?]/g, ''); if (v !== e.target.value) e.target.value = v; update({ scale: v }); }));
+$('pendM').addEventListener('change', e => update({ pend: e.target.checked }));
 $('pendDesc').addEventListener('input', e => update({ pendDesc: e.target.value }));
 $('setCode').addEventListener('input', e => update({ setCode: e.target.value }));
 $('skillWho').addEventListener('input', e => update({ skillWho: e.target.value }));
