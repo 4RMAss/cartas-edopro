@@ -661,9 +661,16 @@
   "Duke Devlin": [
    "Duke Devlin"
   ],
-  "Bandit Keith": [
-   "Bandit Keith"
-  ],
+  "Bandit Keith": {
+   "paginas": [
+    "Bandit Keith"
+   ],
+   "foco": [
+    0.51,
+    0.37,
+    0.32
+   ]
+  },
   "Bandit Keith (Manga)": [
    "Keith Howard (manga)"
   ],
@@ -679,12 +686,26 @@
   "Player Killer of Darkness (Manga)": [
    "PaniK"
   ],
-  "Paradox Brothers": [
-   "Paradox Brothers"
-  ],
-  "Paradox Brothers (Manga)": [
-   "Paradox Brothers"
-  ],
+  "Paradox Brothers": {
+   "paginas": [
+    "Paradox Brothers"
+   ],
+   "foco": [
+    0.12,
+    0.22,
+    0.24
+   ]
+  },
+  "Paradox Brothers (Manga)": {
+   "paginas": [
+    "Paradox Brothers"
+   ],
+   "foco": [
+    0.12,
+    0.22,
+    0.24
+   ]
+  },
   "Franz": [
    "Franz"
   ],
@@ -722,7 +743,7 @@
    "Amnael"
   ],
   "Titan": [
-   "Titan (GX)"
+   "Titan"
   ],
   "Mr. Armstrong": [
    "Mr. Armstrong"
