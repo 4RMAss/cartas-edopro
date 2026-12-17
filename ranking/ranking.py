@@ -2395,7 +2395,7 @@ border:1px solid #3c4878;box-sizing:border-box}
 background:#3a3216;border:1px solid #ffd56b;border-radius:12px}
 .bk-champ small{display:block;color:#ffd56b;font-size:.75rem}.bk-champ b{color:#ffe9a8;font-size:1.05rem}
 .bk-av.big{width:62px;height:62px;border:2px solid #ffd56b}
-.de-cols{display:flex;gap:10px;overflow-x:auto;padding-bottom:8px;-webkit-overflow-scrolling:touch}.de-col{flex:none;width:176px}
+.de-cols{display:flex;gap:10px;overflow-x:auto;padding:0 8px 8px;-webkit-overflow-scrolling:touch;width:100vw;box-sizing:border-box;margin-left:calc(50% - 50vw);justify-content:safe center}.de-col{flex:none;width:176px}
 .de-col h4{margin:4px 0;color:#9fb3ff;font-size:.8rem;text-align:center}.de-m{border:1px solid #2a3150;border-radius:8px;margin:6px 0;background:#171c2e;overflow:hidden}
 .de-p{display:flex;align-items:center;gap:5px;padding:4px 6px 4px 4px;font-size:.84rem;min-height:30px}.de-p+.de-p{border-top:1px solid #262d47}
 .de-p .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.de-p b{min-width:12px;text-align:center}
@@ -2886,6 +2886,7 @@ def de_player(p, w, win, pchars, bye=False):
 def de_cols_html(rounds, pchars):
     cols = []
     for rnd in rounds:
+        rnd = [m for m in rnd if not (m["a"] == BYE and m["b"] == BYE)]  # cruces vacíos (por los pases directos)
         if not rnd:
             continue
         ms = "".join(f'<div class="de-m">{de_player(m["a"], m["wa"], m["winner"], pchars, BYE in (m["a"], m["b"]))}'
