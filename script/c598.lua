@@ -54,27 +54,56 @@ local function LocalEquipProc(c,p,f,eqlimit,cost,tg,op,con,prop)
 end
 function c598.initial_effect(c)
 	LocalEquipProc(c)
+	--Si el monstruo equipado combate contra un monstruo del rival con Contador de Doncella y recibes daño de batalla de ese combate,
+	--toma el control de ese monstruo al final del Damage Step
 	local e1=Effect.CreateEffect(c)
-	e1:SetDescription(aux.Stringid(598,0))
-	e1:SetCategory(CATEGORY_CONTROL)
-	e1:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_TRIGGER_F)
+	e1:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_CONTINUOUS)
 	e1:SetRange(LOCATION_SZONE)
 	e1:SetCode(EVENT_BATTLE_DAMAGE)
-	e1:SetCondition(c598.ctcon)
-	e1:SetOperation(c598.ctop)
+	e1:SetOperation(c598.regop)
 	c:RegisterEffect(e1)
+	local e2=Effect.CreateEffect(c)
+	e2:SetDescription(aux.Stringid(598,0))
+	e2:SetCategory(CATEGORY_CONTROL)
+	e2:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_TRIGGER_F)
+	e2:SetProperty(EFFECT_FLAG_DAMAGE_STEP)
+	e2:SetRange(LOCATION_SZONE)
+	e2:SetCode(EVENT_DAMAGE_STEP_END)
+	e2:SetCondition(c598.ctcon)
+	e2:SetTarget(c598.cttg)
+	e2:SetOperation(c598.ctop)
+	c:RegisterEffect(e2)
+end
+c598.counter_list={0x1090}
+--el monstruo del rival con el que combatió el equipado (nil si no corresponde)
+function c598.rival(e,tp)
+	local eq=e:GetHandler():GetEquipTarget()
+	if not eq or not eq:IsRelateToBattle() then return nil end
+	local bc=eq:GetBattleTarget()
+	if bc and bc:IsControler(1-tp) then return bc end
+	return nil
+end
+--al recibir tú el daño de batalla: marca al monstruo del rival si tenía Contador de Doncella
+function c598.regop(e,tp,eg,ep,ev,re,r,rp)
+	if ep~=tp then return end
+	local bc=c598.rival(e,tp)
+	if bc and bc:GetCounter(0x1090)>0 then
+		bc:RegisterFlagEffect(598,RESET_EVENT+RESETS_STANDARD+RESET_PHASE+PHASE_DAMAGE,0,1)
+	end
 end
 function c598.ctcon(e,tp,eg,ep,ev,re,r,rp)
-	local eq=e:GetHandler():GetEquipTarget()
-	local tc=Duel.GetAttacker()
-	local at=Duel.GetAttackTarget()
-	return (tc==eq or at==eq) and (tc:GetCounter(0x1090)>0 or (at and at:GetCounter(0x1090)>0)) and (tc:IsRelateToBattle() or at:IsRelateToBattle())
+	local bc=c598.rival(e,tp)
+	return bc and bc:GetFlagEffect(598)>0
+end
+function c598.cttg(e,tp,eg,ep,ev,re,r,rp,chk)
+	if chk==0 then return true end
+	local bc=c598.rival(e,tp)
+	Duel.SetTargetCard(bc)
+	Duel.SetOperationInfo(0,CATEGORY_CONTROL,bc,1,0,0)
 end
 function c598.ctop(e,tp,eg,ep,ev,re,r,rp)
-	local a=Duel.GetAttacker()
-	local d=Duel.GetAttackTarget()
-	if a:GetCounter(0x1090)>0 or d:GetCounter(0x1090)>0 then
-		Duel.GetControl(a,tp)
-		Duel.GetControl(d,tp)
+	local tc=Duel.GetFirstTarget()
+	if tc and tc:IsRelateToEffect(e) and tc:IsControler(1-tp) then
+		Duel.GetControl(tc,tp)
 	end
 end

@@ -15,8 +15,13 @@ function s.initial_effect(c)
 	e1:SetCondition(function(e) return Duel.IsExistingMatchingCard(s.mfilter,e:GetHandlerPlayer(),LOCATION_MZONE,0,1,nil) end)
 	e1:SetValue(function(e,tc) return not s.mfilter(tc) end)
 	c:RegisterEffect(e1)
+	--ni pueden atacar directamente (tienen que elegir a "Maiden in Love")
+	local e2=e1:Clone()
+	e2:SetCode(EFFECT_CANNOT_DIRECT_ATTACK)
+	e2:SetValue(1)
+	c:RegisterEffect(e2)
 end
-s.listed_names={8445808}
+s.listed_names={8445808,276448302}
 function s.mfilter(c)
 	return c:IsFaceup() and c:IsCode(8445808)
 end
