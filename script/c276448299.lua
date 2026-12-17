@@ -54,6 +54,22 @@ function s.common(c)
 	e2b:SetCode(EFFECT_CANNOT_BE_EFFECT_TARGET)
 	e2b:SetValue(1)
 	c:RegisterEffect(e2b)
+	--Con la regla de una sola Mágica de Campo (Master Rule 1/2, GOAT): no se destruye porque el rival active otra Speed World
+	local e2c=Effect.CreateEffect(c)
+	e2c:SetType(EFFECT_TYPE_SINGLE)
+	--(el motor apaga sus efectos mientras se resuelve la del rival; si no se destruye, se vuelven a encender)
+	e2c:SetProperty(EFFECT_FLAG_SINGLE_RANGE+EFFECT_FLAG_CANNOT_DISABLE+EFFECT_FLAG_IMMEDIATELY_APPLY)
+	e2c:SetRange(LOCATION_FZONE)
+	e2c:SetCode(EFFECT_INDESTRUCTABLE)
+	e2c:SetValue(function(e,re,r,rp)
+		local fc=Duel.GetFieldCard(1-e:GetHandlerPlayer(),LOCATION_FZONE,0)
+		if r&REASON_RULE~=0 and fc and fc:IsFaceup() and s.isAnySW(fc) then
+			e:GetHandler():SetStatus(STATUS_EFFECT_ENABLED,true)
+			return true
+		end
+		return false
+	end)
+	c:RegisterEffect(e2c)
 	--Su controlador no puede activar ni colocar otras Mágicas de Campo (el rival sí)
 	local e3=Effect.CreateEffect(c)
 	e3:SetType(EFFECT_TYPE_FIELD)
@@ -113,6 +129,22 @@ function s.transform(c,code)
 	c:RegisterEffect(e1,true)
 	c:ReplaceEffect(code,0)
 end
+--cualquier Speed World (las dos Free Version y las del anime/videojuego de EDOPro)
+local ANY_SW={SW1,SW2,511600371,511600372,511600373,511600374,511001727}
+function s.isAnySW(c) return c:IsCode(table.unpack(ANY_SW)) end
+--coloca la Speed World en la Zona de Campo de p como si se activara, sin destruir la del rival
+--(Duel.ActivateFieldSpell la destruye cuando el Duelo usa una sola Mágica de Campo: Master Rule 1/2, GOAT)
+function s.place(tc,p,eg,ep,ev,re,r,rp)
+	local fc=Duel.GetFieldCard(p,LOCATION_FZONE,0)
+	if fc and Duel.SendtoGrave(fc,REASON_RULE)==0 then return false end
+	if not Duel.MoveToField(tc,p,p,LOCATION_FZONE,POS_FACEUP,true) then return false end
+	local te=tc:GetActivateEffect()
+	te:UseCountLimit(p,1,true)
+	local cost=te:GetCost()
+	if cost then cost(te,p,eg,ep,ev,re,r,rp,1) end
+	Duel.RaiseEvent(tc,4179255,te,0,p,p,Duel.GetCurrentChain())
+	return true
+end
 function s.startop(e,tp,eg,ep,ev,re,r,rp)
 	if Duel.GetFlagEffect(0,FLAG_DUEL)>0 then return end
 	Duel.RegisterFlagEffect(0,FLAG_DUEL,0,0,1)
@@ -133,7 +165,7 @@ function s.startop(e,tp,eg,ep,ev,re,r,rp)
 			if chosen and tc:GetOriginalCode()~=chosen then s.transform(tc,chosen) end
 			local fromhand=tc:IsLocation(LOCATION_HAND)
 			Duel.DisableShuffleCheck(true)
-			local ok=Duel.ActivateFieldSpell(tc,tc:GetActivateEffect(),p,eg,ep,ev,re,r,rp)
+			local ok=s.place(tc,p,eg,ep,ev,re,r,rp)
 			Duel.DisableShuffleCheck(false)
 			if ok and fromhand then Duel.Draw(p,1,REASON_RULE) end
 		end
