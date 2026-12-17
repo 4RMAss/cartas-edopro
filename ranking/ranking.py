@@ -69,7 +69,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.55"
+VERSION = "3.56"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -1630,6 +1630,10 @@ def tournaments_info():
                 "open": open_,
                 "signups": signups,
                 "bo": max(1, int(t.get("al_mejor_de") or 1)),
+                # doble eliminación: gran final con desempate (opcional) y enfrentamientos de perdedores puestos a mano
+                "gf_reset": bool(t.get("desempate_final")),
+                "lb_order": {str(k): [str(x) for x in v] for k, v in (t.get("orden_perdedores") or {}).items()
+                             if isinstance(v, list)},
                 "admin": bool(t.get("_admin")),
                 "pchars": {pname(str(k), amap).lower(): char_alias(v) for k, v in (t.get("personajes") or {}).items() if v},
                 "scores": {(pname(a, amap).lower(), pname(b, amap).lower()): v
@@ -2200,10 +2204,10 @@ def de_loser(m):
 
 
 def double_elim(t, seeds):
-    """Doble eliminación: nadie queda fuera hasta perder 2 llaves. Quien pierde en la llave de ganadores baja a la
-    llave de perdedores; quien pierde en la de perdedores queda eliminado. La gran final la juegan el ganador de
-    cada llave; si gana el que viene de la de perdedores, se juega otra final (desempate), porque el otro todavía
-    no había perdido ninguna llave."""
+    """Doble eliminación: nadie queda fuera hasta perder 2 llaves. Quien pierde en la llave de ganadores (en
+    cualquier ronda, también la semifinal y la final) baja a la llave de perdedores; quien pierde en la de perdedores
+    queda eliminado. La gran final (un solo match) la juegan el ganador de cada llave y quien la gana es el campeón.
+    Si el torneo tiene «desempate» y gana el que viene de perdedores, se juega otra final."""
     size = 1
     while size < max(2, len(seeds)):
         size *= 2
@@ -2226,6 +2230,12 @@ def double_elim(t, seeds):
     lb = []
 
     def lb_round(pairs):
+        names = [x for pr in pairs for x in pr]
+        ov = (t.get("lb_order") or {}).get(str(len(lb)))
+        if ov and None not in names and sorted(x.lower() for x in names) == sorted(x.lower() for x in ov):
+            disp = {x.lower(): x for x in names}  # enfrentamientos cambiados a mano por 4RMAss
+            order = [disp[x.lower()] for x in ov]
+            pairs = [(order[i], order[i + 1]) for i in range(0, len(order), 2)]
         ms = [de_match(t, a, b, need, st) for a, b in pairs]
         lb.append(ms)
         return [m["winner"] for m in ms]
@@ -2249,8 +2259,8 @@ def double_elim(t, seeds):
         m1["label"] = "Gran final"
         gf.append(m1)
         if m1["winner"] not in (None, BYE):
-            if m1["winner"] == wb_champ:
-                champ = wb_champ
+            if m1["winner"] == wb_champ or not t.get("gf_reset"):
+                champ = m1["winner"]
             else:
                 m2 = de_match(t, wb_champ, lb_champ, need, st)
                 m2["label"] = "Gran final (desempate)"
@@ -2890,11 +2900,13 @@ def double_html(t):
         return ""
     pc = t.get("pchars") or {}
     need = t["bo"] // 2 + 1
+    final_txt = ("La gran final la juegan el ganador de cada llave; si gana el que viene de la de perdedores, se juega una "
+                 "final más (desempate), porque el otro todavía no había perdido ninguna llave." if t.get("gf_reset") else
+                 "La gran final (un solo match) la juegan el ganador de cada llave: quien la gana es el campeón.")
     parts = [f'<h2>Doble eliminación</h2><p class="sub">Al mejor de {t["bo"]}: gana la llave quien gane {need} '
-             f'duelo(s) primero. Nadie queda fuera hasta perder 2 llaves: quien pierde en la llave de ganadores baja '
-             f'a la llave de perdedores, y quien pierde en la de perdedores queda eliminado. La gran final la juegan '
-             f'el ganador de cada llave; si gana el que viene de la de perdedores, se juega una final más (desempate), '
-             f'porque el otro todavía no había perdido ninguna llave.</p>',
+             f'duelo(s) primero. Nadie queda fuera hasta perder 2 llaves: quien pierde en la llave de ganadores (en '
+             f'cualquier ronda, también la semifinal y la final) baja a la llave de perdedores, y quien pierde en la de '
+             f'perdedores queda eliminado. {final_txt}</p>',
              '<h3>🏅 Llave de ganadores</h3>' + bracket_html(t, de["wb"], "Final de ganadores", False)]
     if de["lb"]:
         parts.append('<h3>🔻 Llave de perdedores</h3>' + de_cols_html(de["lb"], pc))
@@ -4177,7 +4189,7 @@ function payload(){var P=[];[].forEach.call(tab.rows,function(r,k){if(!k)return;
  if(i[0].value.trim())P.push({jugador:i[0].value.trim(),personaje:i[1].value.trim()})});
  function v(i){return $(i).value.trim()}
  return {nombre:v('t_nombre'),categoria:v('t_cat'),formato:v('t_fmt'),fin:v('t_fin'),al_mejor_de:v('t_bo'),grupos:v('t_ng'),
- clasifican:v('t_cl'),inicio_eliminacion:v('t_ko'),partidos:v('t_pp'),robo:$('t_robo').checked,reglas:$('t_reglas').value,participantes:P}}
+ clasifican:v('t_cl'),inicio_eliminacion:v('t_ko'),partidos:v('t_pp'),robo:$('t_robo').checked,desempate_final:$('t_res').checked,reglas:$('t_reglas').value,participantes:P}}
 $('t_prev').onclick=function(){var d=payload();if(d.participantes.length<2){st('Hacen falta al menos 2 participantes.');return}
  $('t_vista').innerHTML='<p class="muted">Armando los enfrentamientos…</p>';
  fetch('/admin',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},
@@ -4252,7 +4264,7 @@ $('t_img2').onchange=function(){var f=this.files[0];if(!f)return;ocr(f,function(
   st('Leí '+people.length+' participantes y '+(gk.length?gk.length+' grupos':(orden.length/2)+' llaves')+
    '. Revisa los nombres y los enfrentamientos, y corrige lo que haga falta.')})};
 $('t_add').onclick=function(){row('','')};
-function fmt(){var v=$('t_fmt').value;$('t_gr').hidden=v.indexOf('grupos')<0;$('t_ch').hidden=v!=='champions';
+function fmt(){var v=$('t_fmt').value;$('t_gr').hidden=v.indexOf('grupos')<0;$('t_resl').hidden=v!=='doble';$('t_ch').hidden=v!=='champions';
  $('t_kol').hidden=v!=='grupos+eliminacion'&&v!=='champions'}
 $('t_fmt').onchange=function(){fmt();drop()};fmt();$('t_ng').oninput=drop;$('t_pp').oninput=drop;
 $('nt').onsubmit=function(){var d=payload();
@@ -4288,6 +4300,7 @@ Con «Ver enfrentamientos» ves quién juega contra quién y puedes cambiarlo a 
 <input type="hidden" name="datos" id="datos">
 <label>Nombre del torneo<input id="t_nombre" required maxlength="60"></label>
 <label>Categoría (apartado del Salón de la Fama)<input id="t_cat" list="l_cat" maxlength="60"></label>
+<label class="chk" id="t_resl" hidden><input type="checkbox" id="t_res"> Gran final con desempate (si gana el que viene de la llave de perdedores, se juega otra final). Sin marcar: la gran final es un solo match y quien la gana es el campeón.</label>
 <label class="chk"><input type="checkbox" id="t_robo"> Modalidad 🃏 Robo de cartas (por cada match ganado, el ganador se queda con 1 carta del deck del que perdió)</label>
 <label>Formato<select id="t_fmt"><option value="eliminacion">Eliminación directa</option><option value="doble">Doble eliminación</option><option value="liga">Liga</option>
 <option value="grupos">Fase de grupos</option><option value="grupos+eliminacion">Fase de grupos y eliminatoria</option>
@@ -4311,6 +4324,40 @@ placeholder="Ej.: Fase 1: todos contra todos al mejor de 3. Pasan los 4 primeros
 <p><button>✅ Crear torneo</button></p></form>
 {dl("l_pl", players)}{dl("l_ch", chars)}{dl("l_cat", cats)}<script>{js}</script>"""
     mine = [t for t in tours if t["admin"]]
+
+    def double_form(t):
+        """Doble eliminación: gran final con o sin desempate, y cambiar los enfrentamientos de la llave de perdedores."""
+        if t["format"] != "doble" or not t.get("de"):
+            return ""
+        tid = html.escape(t["id"])
+        on = t.get("gf_reset")
+        out = [f'<form class="score" method="post" action="/admin"><input type="hidden" name="f" value="{tid}">'
+               f'<span class="muted">Gran final: {"con desempate" if on else "un solo match (quien gana es el campeón)"}</span>'
+               f'<input type="hidden" name="v" value="{0 if on else 1}"><button name="a" value="gf_desempate">'
+               f'{"Quitar el desempate" if on else "Poner desempate"}</button></form>']
+        for k, rnd in enumerate(t["de"]["lb"]):
+            people = [x for m in rnd for x in (m["a"], m["b"])]
+            label = html.escape(rnd[0].get("label") or f"Ronda {k + 1} de perdedores")
+            if None in people:
+                continue  # todavía no se sabe quiénes la juegan
+            played = any(m["wa"] or m["wb"] or (m["winner"] is not None and BYE not in (m["a"], m["b"])) for m in rnd)
+            manual = str(k) in (t.get("lb_order") or {})
+            if played:
+                continue
+            opts = sorted(set(people), key=lambda x: (x == BYE, x.lower()))
+
+            def sel(i, v):
+                return (f'<select name="s{i}" data-v="{html.escape(v)}" onchange="lbSwap(this)">' + "".join(
+                    f'<option value="{html.escape(o)}"{" selected" if o == v else ""}>'
+                    f'{html.escape(o) if o != BYE else "— (pasa directo el rival)"}</option>' for o in opts) + "</select>")
+            ms = "".join(f'<div class="score">{sel(2 * i, m["a"])} <b>vs</b> {sel(2 * i + 1, m["b"])}</div>'
+                         for i, m in enumerate(rnd))
+            auto = (f'<button class="r" name="a" value="lb_orden_auto">Volver al orden automático</button>' if manual else "")
+            out.append(f'<details><summary class="muted">🔻 Cambiar enfrentamientos · {label}{" (puestos a mano)" if manual else ""}'
+                       f'</summary><form method="post" action="/admin"><input type="hidden" name="f" value="{tid}">'
+                       f'<input type="hidden" name="k" value="{k}">{ms}<button name="a" value="lb_orden">Guardar '
+                       f'enfrentamientos</button>{auto}</form></details>')
+        return "".join(out)
 
     def rules_form(t):
         places = ""
@@ -4360,10 +4407,12 @@ placeholder="Ej.: Fase 1: todos contra todos al mejor de 3. Pasan los 4 primeros
                 f'<button name="a" value="tour_add">Agregar al torneo</button></form></details>')
     made = "".join(
         f'<div class="duel"><a href="/torneo{q(id=t["id"])}"><b>{html.escape(t["name"])}</b></a>'
-        f'<div class="muted">{html.escape(tour_summary(t))}</div>{add_form(t)}{chars_form(t)}{rules_form(t)}<form method="post" action="/admin" '
+        f'<div class="muted">{html.escape(tour_summary(t))}</div>{add_form(t)}{double_form(t)}{chars_form(t)}{rules_form(t)}<form method="post" action="/admin" '
         f'onsubmit="return confirm(\'¿Borrar este torneo?\')"><input type="hidden" name="f" value="{html.escape(t["id"])}">'
         f'<button class="r" name="a" value="borrar_torneo">Borrar torneo</button></form></div>' for t in mine)
-    made = f"<h2>Torneos creados aquí</h2>{made}" if made else ""
+    made = (f"<h2>Torneos creados aquí</h2>{made}<script>function lbSwap(s){{var v=s.value,o=s.getAttribute('data-v');"
+            f"[].forEach.call(s.form.querySelectorAll('select'),function(x){{if(x!==s&&x.value===v){{x.value=o;"
+            f"x.setAttribute('data-v',o)}}}});s.setAttribute('data-v',v)}}</script>") if made else ""
     rows = []
     names = {1: "Final", 2: "Semifinal", 4: "Cuartos", 8: "Octavos"}
     for t in tours:
@@ -4635,6 +4684,8 @@ def admin_create_tournament(raw):
          "fin": end, "al_mejor_de": bo if bo in (1, 3, 5) else 1, "personajes": {n: c for n, c in people if c},
          "puntos_al_crear": {n: round(pts.get(n.lower(), START_PLAYER)) for n in ranked}, "_admin": True}
     t.update(arr)
+    if fmt == "doble":
+        t["desempate_final"] = bool(d.get("desempate_final"))
     if fmt in ("grupos+eliminacion", "champions"):
         ko = str(d.get("inicio_eliminacion") or "").strip()
         try:
@@ -4828,6 +4879,57 @@ def admin_tour_add(tid, form):
             t.setdefault("personajes", {})[name] = char
         con.execute("update admin_tours set data=? where tid=?", (json.dumps(t, ensure_ascii=False), tid))
     return f"✅ {name} entró al torneo «{t.get('nombre')}».{where}"
+
+
+def admin_double_option(tid, on):
+    """Doble eliminación: gran final de un solo match (por defecto) o con desempate."""
+    with db_lock, db() as con:
+        row = con.execute("select data from admin_tours where tid=?", (tid,)).fetchone()
+        if not row:
+            return "⚠ No encontré ese torneo."
+        t = json.loads(row[0])
+        t["desempate_final"] = bool(on)
+        con.execute("update admin_tours set data=? where tid=?", (json.dumps(t, ensure_ascii=False), tid))
+    return ("✅ Gran final con desempate: si gana el que viene de la llave de perdedores, se juega otra final."
+            if on else "✅ La gran final es un solo match: quien la gana es el campeón.")
+
+
+def admin_lb_order(tid, form, auto=False):
+    """Cambia a mano los enfrentamientos de una ronda de la llave de perdedores (antes de que se juegue)."""
+    try:
+        k = int((form.get("k") or [""])[0])
+    except ValueError:
+        return "⚠ No encontré esa ronda."
+    _p, _c, tours = stats(load_duels())
+    info = next((x for x in tours if x["id"] == tid and x["admin"] and x["format"] == "doble"), None)
+    if not info or not info.get("de") or not 0 <= k < len(info["de"]["lb"]):
+        return "⚠ No encontré esa ronda."
+    rnd = info["de"]["lb"][k]
+    people = [x for m in rnd for x in (m["a"], m["b"])]
+    if any(m["wa"] or m["wb"] or (m["winner"] is not None and BYE not in (m["a"], m["b"])) for m in rnd):
+        return "⚠ Esa ronda ya empezó: ya no se pueden cambiar sus enfrentamientos."
+    if not auto:
+        slots = [(form.get(f"s{i}") or [None])[0] for i in range(len(people))]
+        if None in people or None in slots:
+            return "⚠ Todavía no se sabe quiénes juegan esa ronda."
+        if sorted(x.lower() for x in slots) != sorted(x.lower() for x in people):
+            return "⚠ Cada jugador tiene que estar una sola vez: vuelve a abrir la página y revisa los enfrentamientos."
+        if any(slots[i] == BYE and slots[i + 1] == BYE for i in range(0, len(slots), 2)) and \
+                not any(m["a"] == BYE and m["b"] == BYE for m in rnd):
+            return "⚠ No dejes una llave sin jugadores."
+    with db_lock, db() as con:
+        row = con.execute("select data from admin_tours where tid=?", (tid,)).fetchone()
+        if not row:
+            return "⚠ No encontré ese torneo."
+        t = json.loads(row[0])
+        order = t.setdefault("orden_perdedores", {})
+        if auto:
+            order.pop(str(k), None)
+        else:
+            order[str(k)] = slots
+        con.execute("update admin_tours set data=? where tid=?", (json.dumps(t, ensure_ascii=False), tid))
+    label = rnd[0].get("label") or f"Ronda {k + 1} de perdedores"
+    return f"✅ {label}: {'vuelve al orden automático' if auto else 'enfrentamientos guardados'}."
 
 
 def admin_tour_chars(tid, form):
@@ -5475,6 +5577,10 @@ class Handler(BaseHTTPRequestHandler):
             msg, anchor = admin_rename_tour(f, (form.get("nombre") or [""])[0]), "#nombres"
         elif a == "numerar" and f:
             msg, anchor = admin_number_editions(f), "#nombres"
+        elif a == "gf_desempate" and f:
+            msg, anchor = admin_double_option(f, (form.get("v") or ["0"])[0] == "1"), "#torneos"
+        elif a in ("lb_orden", "lb_orden_auto") and f:
+            msg, anchor = admin_lb_order(f, form, a == "lb_orden_auto"), "#torneos"
         elif a == "tier":
             msg, anchor = admin_set_tier((form.get("pj") or [""])[0], (form.get("tier") or [""])[0]), "#tiers"
         elif a == "tier_quitar" and f:
