@@ -1,4 +1,4 @@
---Speed World 2 (Custom)
+--Speed World 2 (Free Version)
 --Script: 4RMAss · Anime Server by 4RMAss
 local s,id=GetID()
 s.counter_place_list={0x91}
@@ -77,7 +77,7 @@ function s.operation(e,tp,eg,ep,ev,re,r,rp)
 	end
 end
 
---las dos "Speed World (Custom)" comparten esta marca: solo una se activa al empezar el Duelo
+--las dos "Speed World (Free Version)" comparten esta marca: solo una se activa al empezar el Duelo
 local FLAG=276448299
 function s.common(c)
 	c:EnableCounterPermit(0x91)
@@ -131,8 +131,8 @@ function s.common(c)
 	e5:SetOperation(function(e) e:GetHandler():AddCounter(0x91,1) end)
 	c:RegisterEffect(e5)
 end
---Inicio del Duelo (lo hace la primera Speed World (Custom) que lo procese, para los 2 jugadores a la vez):
---cada jugador activa su Speed World (Custom) de la mano o el Deck. Si los dos llevan una y son distintas,
+--Inicio del Duelo (lo hace la primera Speed World (Free Version) que lo procese, para los 2 jugadores a la vez):
+--cada jugador activa su Speed World (Free Version) de la mano o el Deck. Si los dos llevan una y son distintas,
 --se juega piedra, papel o tijera: el ganador elige cuál se usa y los dos juegan con esa.
 local SW1,SW2=276448299,276448300
 local FLAG_DUEL=276448300
