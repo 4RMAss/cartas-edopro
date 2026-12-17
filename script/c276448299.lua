@@ -73,14 +73,61 @@ function s.common(c)
 	e5:SetOperation(function(e) e:GetHandler():AddCounter(0x91,1) end)
 	c:RegisterEffect(e5)
 end
+--Inicio del Duelo (lo hace la primera Speed World (Custom) que lo procese, para los 2 jugadores a la vez):
+--cada jugador activa su Speed World (Custom) de la mano o el Deck. Si los dos llevan una y son distintas,
+--se juega piedra, papel o tijera: el ganador elige cuál se usa y los dos juegan con esa.
+local SW1,SW2=276448299,276448300
+local FLAG_DUEL=276448300
+function s.isSW(c) return c:IsOriginalCode(SW1,SW2) end
+--la que usará el jugador p: la de la mano antes que la del Deck; si tiene las dos versiones, él elige
+function s.candidate(p)
+	local g=Duel.GetMatchingGroup(s.isSW,p,LOCATION_HAND|LOCATION_DECK,0,nil)
+	if #g==0 then return nil end
+	local hg=g:Filter(Card.IsLocation,nil,LOCATION_HAND)
+	local pool=#hg>0 and hg or g
+	if pool:IsExists(Card.IsOriginalCode,1,nil,SW1) and pool:IsExists(Card.IsOriginalCode,1,nil,SW2) then
+		local pick=Group.CreateGroup()
+		pick:AddCard(pool:Filter(Card.IsOriginalCode,nil,SW1):GetFirst())
+		pick:AddCard(pool:Filter(Card.IsOriginalCode,nil,SW2):GetFirst())
+		Duel.Hint(HINT_SELECTMSG,p,HINTMSG_TOFIELD)
+		return pick:Select(p,1,1,nil):GetFirst()
+	end
+	return pool:GetFirst()
+end
+--la carta del perdedor pasa a ser la versión elegida (mismo nombre, imagen y efectos); se hace antes de
+--activarla, mientras sigue en la mano o el Deck (en el campo ya no la afectan efectos de otras cartas)
+function s.transform(c,code)
+	local e1=Effect.CreateEffect(c)
+	e1:SetType(EFFECT_TYPE_SINGLE)
+	e1:SetCode(EFFECT_CHANGE_CODE)
+	e1:SetProperty(EFFECT_FLAG_CANNOT_DISABLE)
+	e1:SetValue(code)
+	c:RegisterEffect(e1,true)
+	c:ReplaceEffect(code,0)
+end
 function s.startop(e,tp,eg,ep,ev,re,r,rp)
-	local c=e:GetHandler()
-	local p=c:GetControler()
-	if Duel.GetFlagEffect(p,FLAG)>0 or not c:IsLocation(LOCATION_DECK|LOCATION_HAND) then return end
-	Duel.RegisterFlagEffect(p,FLAG,0,0,1)
-	local fromhand=c:IsLocation(LOCATION_HAND)
-	Duel.DisableShuffleCheck(true)
-	local ok=Duel.ActivateFieldSpell(c,e,p,eg,ep,ev,re,r,rp)
-	Duel.DisableShuffleCheck(false)
-	if ok and fromhand then Duel.Draw(p,1,REASON_RULE) end
+	if Duel.GetFlagEffect(0,FLAG_DUEL)>0 then return end
+	Duel.RegisterFlagEffect(0,FLAG_DUEL,0,0,1)
+	local cand={[0]=s.candidate(0),[1]=s.candidate(1)}
+	local chosen=nil
+	if cand[0] and cand[1] and cand[0]:GetOriginalCode()~=cand[1]:GetOriginalCode() then
+		local w=Duel.RockPaperScissors()
+		local pick=Group.CreateGroup()
+		pick:AddCard(cand[0])
+		pick:AddCard(cand[1])
+		Duel.Hint(HINT_SELECTMSG,w,HINTMSG_TOFIELD)
+		chosen=pick:Select(w,1,1,nil):GetFirst():GetOriginalCode()
+	end
+	for p=0,1 do
+		local tc=cand[p]
+		if tc then
+			Duel.RegisterFlagEffect(p,FLAG,0,0,1)
+			if chosen and tc:GetOriginalCode()~=chosen then s.transform(tc,chosen) end
+			local fromhand=tc:IsLocation(LOCATION_HAND)
+			Duel.DisableShuffleCheck(true)
+			local ok=Duel.ActivateFieldSpell(tc,tc:GetActivateEffect(),p,eg,ep,ev,re,r,rp)
+			Duel.DisableShuffleCheck(false)
+			if ok and fromhand then Duel.Draw(p,1,REASON_RULE) end
+		end
+	end
 end
