@@ -2146,7 +2146,7 @@ border-radius:10px;padding:10px;text-align:center;font-weight:700}.podium span{d
 padding:5px 8px;font-size:.85rem}.badge small{display:block;color:#8d96ad;font-size:.75rem}
 .icons{font-size:1.05rem;letter-spacing:2px}
 .tierrow{display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-top:1px solid #232a42}.tierrow:first-child{border-top:none}
-details.deck{border-top:1px solid #262d47;padding:2px 0}details.deck summary{cursor:pointer;padding:6px 0;display:flex;align-items:center;gap:6px;flex-wrap:wrap}details.err{border-top:1px solid #262d47;padding:2px 0}details.err summary{cursor:pointer;padding:7px 0;font-weight:600}details.err .msg{font-family:monospace;font-size:.82rem;background:#0f1430;border:1px solid #262d47;border-radius:6px;padding:6px 8px}details.err ol{margin:4px 0 8px;padding-left:22px}details.err li{margin:3px 0}details.pj{border-top:1px solid #262d47;padding:2px 0}details.pj summary{cursor:pointer;padding:6px 0;display:flex;align-items:center;gap:6px;flex-wrap:wrap}.opts{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px}button.opt{font:inherit;font-size:.88rem;font-weight:600;padding:6px 12px;border-radius:8px;border:1px solid #3a4468;background:#1a2040;color:#e8ecff;cursor:pointer}button.opt.on{background:#ffd56b;color:#1b1600;border-color:#ffd56b}.ver{padding-bottom:6px}.deckcols{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px}.deckcols h4{margin:4px 0;color:#ffd56b}.deckcols ul{margin:0;padding-left:4px;list-style:none;font-size:.86rem}.deckcols .qty{color:#9fb3ff;display:inline-block;min-width:24px}input.buscar{width:100%;box-sizing:border-box;padding:8px;margin:4px 0 8px;border-radius:8px;border:1px solid #3a4468;background:#10142a;color:#e8ecff}.tierrow .chips{display:flex;flex-wrap:wrap;gap:5px}.chip{background:#22294a;border-radius:8px;padding:2px 7px;font-size:.82rem}
+details.deck{border-top:1px solid #262d47;padding:2px 0}details.deck summary{cursor:pointer;padding:6px 0;display:flex;align-items:center;gap:6px;flex-wrap:wrap}details.err{border-top:1px solid #262d47;padding:2px 0}details.err summary{cursor:pointer;padding:7px 0;font-weight:600}details.err .msg{font-family:monospace;font-size:.82rem;background:#0f1430;border:1px solid #262d47;border-radius:6px;padding:6px 8px}details.err ol{margin:4px 0 8px;padding-left:22px}details.err li{margin:3px 0}details.pj{border-top:1px solid #262d47;padding:2px 0}details.pj summary{cursor:pointer;padding:6px 0;display:flex;align-items:center;gap:6px;flex-wrap:wrap}.opts{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px}button.opt{font:inherit;font-size:.88rem;font-weight:600;padding:6px 12px;border-radius:8px;border:1px solid #3a4468;background:#1a2040;color:#e8ecff;cursor:pointer}button.opt.on{background:#ffd56b;color:#1b1600;border-color:#ffd56b}.ver{padding-bottom:6px}.deckcols{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px}.deckcols h4{margin:4px 0;color:#ffd56b}.deckcols h5{margin:8px 0 2px;color:#9fb3ff;font-size:.8rem;text-transform:uppercase;letter-spacing:.03em}.deckcols ul{margin:0;padding-left:4px;list-style:none;font-size:.86rem}.deckcols .qty{color:#9fb3ff;display:inline-block;min-width:24px}input.buscar{width:100%;box-sizing:border-box;padding:8px;margin:4px 0 8px;border-radius:8px;border:1px solid #3a4468;background:#10142a;color:#e8ecff}.tierrow .chips{display:flex;flex-wrap:wrap;gap:5px}.chip{background:#22294a;border-radius:8px;padding:2px 7px;font-size:.82rem}
 .chip .upc{color:#7ee2a1}.chip .dnc{color:#ff8a8a}
 .av{display:inline-block;width:28px;height:28px;border-radius:50%;background:#2a2550 50% 50%/cover no-repeat;
 vertical-align:middle;margin-right:5px;border:2px solid #7ee2a1;box-sizing:border-box}
@@ -3198,16 +3198,50 @@ def decks_list_html():
             f'oninput="buscarDeck(this.value)">{"".join(rows)}')
 
 
+DECK_GROUPS = ["Monstruos Normales", "Monstruos de Efecto", "Monstruos de Ritual", "Monstruos de Péndulo",
+               "Monstruos de Fusión", "Monstruos Synchro", "Monstruos Xyz", "Monstruos Link", "Tokens",
+               "Mágicas (Spell)", "Trampas (Trap)", "Skill", "Otras"]
+
+
+def deck_group(t):
+    """Apartado de la lista del deck según el tipo de la carta (como en Yugipedia / Yu-Gi-Oh! Fandom)."""
+    if t is None:
+        return "Otras"
+    if t & 0x8000000:
+        return "Skill"
+    if t & 0x2:
+        return "Mágicas (Spell)"
+    if t & 0x4:
+        return "Trampas (Trap)"
+    if not t & 0x1:
+        return "Otras"
+    for bit, name in ((0x40, "Monstruos de Fusión"), (0x2000, "Monstruos Synchro"), (0x800000, "Monstruos Xyz"),
+                      (0x4000000, "Monstruos Link"), (0x80, "Monstruos de Ritual"), (0x1000000, "Monstruos de Péndulo"),
+                      (0x4000, "Tokens")):
+        if t & bit:
+            return name
+    return "Monstruos Normales" if t & 0x10 and not t & 0x20 else "Monstruos de Efecto"
+
+
 def deck_list_html(d):
-    names = DECKS_DATA.get().get("nombres") or {}
+    data = DECKS_DATA.get()
+    names, types = data.get("nombres") or {}, data.get("tipos") or {}
     cols = []
     for key, title in (("main", "Main Deck"), ("extra", "Extra Deck"), ("side", "Side Deck")):
         cards = d.get(key) or []
         if not cards:
             continue
-        items = "".join(f'<li><span class="qty">{n}×</span> {html.escape(names.get(str(cid), str(cid)))}</li>'
-                        for cid, n in cards)
-        cols.append(f'<div><h4>{title} ({sum(n for _c, n in cards)})</h4><ul>{items}</ul></div>')
+        groups = {}
+        for cid, n in cards:
+            groups.setdefault(deck_group(types.get(str(cid))), []).append((cid, n))
+        parts = []
+        for g in DECK_GROUPS:
+            if g not in groups:
+                continue
+            items = "".join(f'<li><span class="qty">{n}×</span> {html.escape(names.get(str(cid), str(cid)))}</li>'
+                            for cid, n in groups[g])
+            parts.append(f'<h5>{g} ({sum(n for _c, n in groups[g])})</h5><ul>{items}</ul>')
+        cols.append(f'<div><h4>{title} ({sum(n for _c, n in cards)})</h4>{"".join(parts)}</div>')
     return f'<div class="deckcols">{"".join(cols)}</div>'
 
 
