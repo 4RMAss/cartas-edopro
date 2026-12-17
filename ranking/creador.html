@@ -467,6 +467,26 @@ footer{margin-top:28px;color:var(--muted);font-size:.76rem;border-top:1px solid 
           <p id="ghNote" class="note" role="status" aria-live="polite"></p>
         </div>
       </details>
+      <details class="gh" id="upBox">
+        <summary>Subir una imagen ya hecha</summary>
+        <div class="ghbody">
+          <p class="note">Busca la carta entre tus cartas o las del juego base (anime/manga) y su ID se pone solo; también puedes escribir el ID. La imagen se sube como <code>pics/&lt;ID&gt;.jpg</code>, igual que «Guardar en el repositorio», y reemplaza la anterior de esa carta.</p>
+          <div class="field"><label for="upQ">Carta</label><input id="upQ" type="search" placeholder="Nombre o ID…" autocomplete="off" spellcheck="false"></div>
+          <ul id="upRes" class="results" aria-label="Cartas encontradas"></ul>
+          <p id="upCard" class="note"></p>
+          <div class="row" style="align-items:center">
+            <label class="btn mini" for="upFile">Elegir imagen</label><input id="upFile" type="file" accept="image/*" hidden>
+            <span id="upFileName" class="note"></span>
+          </div>
+          <img id="upPrev" alt="Imagen elegida" hidden style="max-width:150px;border-radius:6px;align-self:flex-start">
+          <button id="upPrep" type="button">Preparar subida</button>
+          <div id="upPlan" hidden class="ghplan">
+            <p id="upPlanText"></p>
+            <div class="row"><button id="upGo" class="primary" type="button" style="flex:1 1 160px;font-size:.95rem">Confirmar y subir</button><button id="upCancel" type="button">Cancelar</button></div>
+          </div>
+          <p id="upNote" class="note" role="status" aria-live="polite"></p>
+        </div>
+      </details>
     </aside>
   </div>
   <footer>Herramienta de fans sin afiliación oficial. Datos de cartas: API pública de YGOPRODeck. Las ilustraciones pertenecen a sus autores.</footer>
@@ -2912,9 +2932,20 @@ $('ghGo').addEventListener('click', async () => {
   const btn = $('ghGo'); btn.disabled = true; ghNote('Generando la imagen…');
   try {
     const b64 = await blobToB64(await renderCardBlob(P.scale));
+    const commit = await ghCommitImage(P, b64, ghNote);
+    const { cfg } = P;
+    $('ghPlan').hidden = true; ghPending = null;
+    $('ghNote').className = 'note ok'; $('ghNote').textContent = `Listo: ${cfg.dir}/${P.target} subido` + (P.deletes.length ? ` y ${P.deletes.join(', ')} borrado${P.deletes.length > 1 ? 's' : ''}.` : '.') + ' ';
+    const a = document.createElement('a'); a.href = `https://github.com/${cfg.repo}/commit/${commit.sha}`; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'Ver commit'; a.style.color = 'var(--gold)';
+    $('ghNote').append(a);
+  } catch (e) { ghNote((e.message || String(e)) + (e.step ? ` [paso: ${e.step}]` : '') + ` · ${new Date().toLocaleTimeString('es')}`, 'warn'); }
+  finally { btn.disabled = false; }
+});
+// commits pics/<id>.jpg (and deletes the card's older images) in one commit; note(t) reports progress
+async function ghCommitImage(P, b64, note) {
     const { cfg } = P, R = `/repos/${cfg.repo}`;
     const commitOnce = async () => {
-      ghNote('Subiendo a GitHub…');
+      note('Subiendo a GitHub…');
       const ref = await gh(cfg, `${R}/git/ref/heads/${encodeURIComponent(cfg.branch)}`, { step: 'leer la rama' });
       const head = ref.object.sha;
       const base = await gh(cfg, `${R}/git/commits/${head}`, { step: 'leer el último commit' });
@@ -2931,11 +2962,91 @@ $('ghGo').addEventListener('click', async () => {
     let commit;
     try { commit = await ghAuthRetry(cfg, commitOnce); }
     catch (e) { if (e.status === 422 || e.status === 409) commit = await ghAuthRetry(cfg, commitOnce); else throw e; } // branch moved meanwhile: retry once on the new head
-    $('ghPlan').hidden = true; ghPending = null;
-    $('ghNote').className = 'note ok'; $('ghNote').textContent = `Listo: ${cfg.dir}/${P.target} subido` + (P.deletes.length ? ` y ${P.deletes.join(', ')} borrado${P.deletes.length > 1 ? 's' : ''}.` : '.') + ' ';
-    const a = document.createElement('a'); a.href = `https://github.com/${cfg.repo}/commit/${commit.sha}`; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'Ver commit'; a.style.color = 'var(--gold)';
-    $('ghNote').append(a);
-  } catch (e) { ghNote((e.message || String(e)) + (e.step ? ` [paso: ${e.step}]` : '') + ` · ${new Date().toLocaleTimeString('es')}`, 'warn'); }
+    return commit;
+}
+
+/* ---------- upload a finished image for a card found by name (your cards or the base game): its ID is filled in ---------- */
+const upNote = (t, kind) => { $('upNote').className = 'note' + (kind ? ' ' + kind : ''); $('upNote').textContent = t; };
+let upCardSel = null, upImg = null, upPending = null;
+function upMatches(q) {
+  const t = q.trim(), nq = norm(t); if (nq.length < 2) return [];
+  const mine = MY_CARDS.filter(c => norm(c.full).includes(nq) || c.id === t).slice(0, 12);
+  const seen = new Set(mine.map(c => c.id));
+  const base = BASE_CARDS.filter(c => !seen.has(c.id) && (norm(c.full).includes(nq) || c.id === t)).slice(0, 12);
+  return mine.concat(base);
+}
+function upShowCard() {
+  $('upPlan').hidden = true; upPending = null;
+  $('upCard').textContent = upCardSel ? `ID ${upCardSel.id} · ${upCardSel.full || 'carta sin nombre en la lista'} → se subirá como ${ghCfg().dir}/${upCardSel.id}.jpg` : '';
+}
+function upRender() {
+  const q = $('upQ').value, list = upMatches(q);
+  $('upRes').replaceChildren(...list.map(c => {
+    const li = document.createElement('li'), b = document.createElement('button'); b.type = 'button';
+    const sw = document.createElement('i'); sw.className = 'sw'; sw.style.background = (FRAMES[c.frame] || FRAMES.normal).sw;
+    const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = c.full;
+    const tag = document.createElement('span'); tag.className = 'badge' + (c.mine ? ' live' : ''); tag.textContent = c.mine ? 'Mía' : 'Juego base'; nm.append(' ', tag);
+    const meta = document.createElement('span'); meta.className = 'meta'; meta.textContent = c.id;
+    b.append(sw, nm, meta);
+    b.addEventListener('click', () => { upCardSel = { id: c.id, full: c.full }; $('upQ').value = c.full; $('upRes').replaceChildren(); upShowCard(); });
+    li.append(b); return li;
+  }));
+  // a bare ID typed by hand is accepted too
+  const t = q.trim();
+  if (/^\d{3,}$/.test(t)) { const c = list.find(x => x.id === t); upCardSel = { id: t, full: c ? c.full : '' }; upShowCard(); }
+}
+$('upQ').addEventListener('input', () => { upCardSel = null; upShowCard(); if (!BASE_CARDS.length) loadBaseCards().then(upRender); upRender(); });
+$('upBox').addEventListener('toggle', () => { if ($('upBox').open) { loadBaseCards(); if (!upCardSel && state.cardId) { upCardSel = { id: state.cardId, full: state.name }; upShowCard(); } } });
+$('upFile').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try {
+    const im = await tryLoad(URL.createObjectURL(f), false);
+    upImg = { im, name: f.name };
+    $('upPrev').src = im.src; $('upPrev').hidden = false;
+    $('upFileName').textContent = `${f.name} · ${im.naturalWidth}×${im.naturalHeight}`;
+    upShowCard(); upNote('');
+  } catch (err) { upImg = null; $('upPrev').hidden = true; upNote(`No se pudo abrir ${f.name} como imagen.`, 'warn'); }
+});
+// JPG like the other pics: at most 1000 px wide (never enlarged), transparent parts on black
+async function upBlob(im) {
+  const k = Math.min(1, 1000 / im.naturalWidth), w = Math.round(im.naturalWidth * k), h = Math.round(im.naturalHeight * k);
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, w, h); g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, w, h);
+  return new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('No se pudo convertir la imagen.')), 'image/jpeg', .9));
+}
+$('upPrep').addEventListener('click', async () => {
+  const cfg = ghCfg(); $('upPlan').hidden = true; upPending = null;
+  if (!upCardSel) { upNote('Primero busca y elige la carta (o escribe su ID).', 'warn'); return; }
+  if (!upImg) { upNote('Elige la imagen que quieres subir.', 'warn'); return; }
+  if (!cfg.token) { $('ghBox').open = true; upNote('Pega tu token de GitHub en «Configuración del repositorio» y pulsa «Guardar y verificar».', 'warn'); return; }
+  $('upPrep').disabled = true; upNote('Revisando la carpeta en GitHub…');
+  try {
+    const list = await ghAuthRetry(cfg, () => gh(cfg, `/repos/${cfg.repo}/contents/${cfg.dir.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(cfg.branch)}`, { step: 'leer la carpeta' }));
+    const id = upCardSel.id, target = `${id}.jpg`;
+    const same = (Array.isArray(list) ? list : []).filter(f => f.type === 'file' && IMG_EXT.test(f.name) && f.name.replace(IMG_EXT, '') === id);
+    const deletes = same.filter(f => f.name !== target).map(f => f.name);
+    upPending = { cfg, id, target, deletes, name: upCardSel.full, img: upImg };
+    const k = Math.min(1, 1000 / upImg.im.naturalWidth);
+    const parts = [`Se subirá ${upImg.name} como ${cfg.dir}/${target} (${Math.round(upImg.im.naturalWidth * k)}×${Math.round(upImg.im.naturalHeight * k)})${upCardSel.full ? ' para «' + upCardSel.full + '»' : ''}.`];
+    if (same.some(f => f.name === target)) parts.push(`Reemplazará el ${target} que ya existe.`);
+    if (deletes.length) parts.push(`Se borrará${deletes.length > 1 ? 'n' : ''} ${deletes.map(n => cfg.dir + '/' + n).join(', ')}.`);
+    if (!same.length) parts.push('No hay ninguna imagen anterior con ese ID: se añadirá como nueva.');
+    $('upPlanText').textContent = parts.join(' ');
+    $('upPlan').hidden = false; upNote('Revisa el cambio y confirma.');
+  } catch (e) { upNote((e.message || String(e)) + (e.step ? ` [paso: ${e.step}]` : ''), 'warn'); }
+  finally { $('upPrep').disabled = false; }
+});
+$('upCancel').addEventListener('click', () => { upPending = null; $('upPlan').hidden = true; upNote('Subida cancelada.'); });
+$('upGo').addEventListener('click', async () => {
+  const P = upPending; if (!P) return;
+  const btn = $('upGo'); btn.disabled = true; upNote('Preparando la imagen…');
+  try {
+    const commit = await ghCommitImage(P, await blobToB64(await upBlob(P.img.im)), upNote);
+    $('upPlan').hidden = true; upPending = null;
+    $('upNote').className = 'note ok'; $('upNote').textContent = `Listo: ${P.cfg.dir}/${P.target} subido` + (P.deletes.length ? ` y ${P.deletes.join(', ')} borrado${P.deletes.length > 1 ? 's' : ''}.` : '.') + ' ';
+    const a = document.createElement('a'); a.href = `https://github.com/${P.cfg.repo}/commit/${commit.sha}`; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'Ver commit'; a.style.color = 'var(--gold)';
+    $('upNote').append(a);
+  } catch (e) { upNote((e.message || String(e)) + (e.step ? ` [paso: ${e.step}]` : ''), 'warn'); }
   finally { btn.disabled = false; }
 });
 
