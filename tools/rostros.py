@@ -186,6 +186,8 @@ def main():
             foco = entry.get("foco") if isinstance(entry, dict) else None
             face = None if foco else detect_face(im, cascade)
             pic = crop(im, face, foco)
+            if "(Manga)" in name:  # los personajes del manga van en blanco y negro para diferenciarlos del anime
+                pic = pic.convert("L").convert("RGB")
             store[name] = b64(pic)
             focus.pop(name, None)  # la imagen nueva ya viene centrada en la cara
             sources[name] = f"{wiki}: {title}"
