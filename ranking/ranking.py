@@ -69,7 +69,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.58"
+VERSION = "3.59"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -1248,6 +1248,10 @@ def card_label(cid):
     n = card_names().get(int(cid))
     if not n:
         n = (load_json(DECKS, {}).get("nombres") or {}).get(str(cid))
+    if not n:  # cartas del server que no están en cartas.json ni en decks.json: su nombre de la base de cartas
+        if not CARD_INDEX.info:
+            CARD_INDEX.load()
+        n = (CARD_INDEX.info.get(int(cid)) or (None, None))[0]
     return n or f"Carta {cid}"
 
 
