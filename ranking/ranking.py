@@ -69,7 +69,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.56"
+VERSION = "3.57"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -4326,6 +4326,18 @@ placeholder="Ej.: Fase 1: todos contra todos al mejor de 3. Pasan los 4 primeros
 {dl("l_pl", players)}{dl("l_ch", chars)}{dl("l_cat", cats)}<script>{js}</script>"""
     mine = [t for t in tours if t["admin"]]
 
+    def format_form(t):
+        """Pasar un torneo de eliminación directa a doble eliminación (o al revés) sin volver a crearlo."""
+        if t["format"] not in ("eliminacion", "doble"):
+            return ""
+        to = "eliminacion" if t["format"] == "doble" else "doble"
+        txt = "Pasar a eliminación directa" if to == "eliminacion" else "Pasar a doble eliminación"
+        q = html.escape(json.dumps(f"¿{txt} «{t['name']}»? Los duelos ya jugados se mantienen.", ensure_ascii=False))
+        return (f'<form class="score" method="post" action="/admin" onsubmit="return confirm({q})">'
+                f'<input type="hidden" name="f" value="{html.escape(t["id"])}"><input type="hidden" name="v" value="{to}">'
+                f'<span class="muted">Formato: {html.escape(FORMAT_LABELS.get(t["format"], t["format"]))}</span>'
+                f'<button name="a" value="tour_formato">🔁 {txt}</button></form>')
+
     def double_form(t):
         """Doble eliminación: gran final con o sin desempate, y cambiar los enfrentamientos de la llave de perdedores."""
         if t["format"] != "doble" or not t.get("de"):
@@ -4408,7 +4420,7 @@ placeholder="Ej.: Fase 1: todos contra todos al mejor de 3. Pasan los 4 primeros
                 f'<button name="a" value="tour_add">Agregar al torneo</button></form></details>')
     made = "".join(
         f'<div class="duel"><a href="/torneo{q(id=t["id"])}"><b>{html.escape(t["name"])}</b></a>'
-        f'<div class="muted">{html.escape(tour_summary(t))}</div>{add_form(t)}{double_form(t)}{chars_form(t)}{rules_form(t)}<form method="post" action="/admin" '
+        f'<div class="muted">{html.escape(tour_summary(t))}</div>{add_form(t)}{format_form(t)}{double_form(t)}{chars_form(t)}{rules_form(t)}<form method="post" action="/admin" '
         f'onsubmit="return confirm(\'¿Borrar este torneo?\')"><input type="hidden" name="f" value="{html.escape(t["id"])}">'
         f'<button class="r" name="a" value="borrar_torneo">Borrar torneo</button></form></div>' for t in mine)
     made = (f"<h2>Torneos creados aquí</h2>{made}<script>function lbSwap(s){{var v=s.value,o=s.getAttribute('data-v');"
@@ -4880,6 +4892,24 @@ def admin_tour_add(tid, form):
             t.setdefault("personajes", {})[name] = char
         con.execute("update admin_tours set data=? where tid=?", (json.dumps(t, ensure_ascii=False), tid))
     return f"✅ {name} entró al torneo «{t.get('nombre')}».{where}"
+
+
+def admin_tour_format(tid, fmt):
+    """Cambia un torneo creado aquí entre eliminación directa y doble eliminación. Usa el mismo cuadro y los duelos
+    ya jugados se conservan: en doble eliminación, quien ya perdió una llave baja a la llave de perdedores."""
+    if fmt not in ("eliminacion", "doble"):
+        return "⚠ Ese formato no se puede elegir aquí."
+    with db_lock, db() as con:
+        row = con.execute("select data from admin_tours where tid=?", (tid,)).fetchone()
+        if not row:
+            return "⚠ No encontré ese torneo."
+        t = json.loads(row[0])
+        if norm_format(t.get("formato")) not in ("eliminacion", "doble"):
+            return "⚠ Solo se puede cambiar entre eliminación directa y doble eliminación."
+        t["formato"] = fmt
+        con.execute("update admin_tours set data=? where tid=?", (json.dumps(t, ensure_ascii=False), tid))
+    return ("✅ Ahora es de doble eliminación: los duelos ya jugados se mantienen y quien perdió una llave bajó a la "
+            "llave de perdedores." if fmt == "doble" else "✅ Ahora es de eliminación directa.")
 
 
 def admin_double_option(tid, on):
@@ -5578,6 +5608,8 @@ class Handler(BaseHTTPRequestHandler):
             msg, anchor = admin_rename_tour(f, (form.get("nombre") or [""])[0]), "#nombres"
         elif a == "numerar" and f:
             msg, anchor = admin_number_editions(f), "#nombres"
+        elif a == "tour_formato" and f:
+            msg, anchor = admin_tour_format(f, (form.get("v") or [""])[0]), "#torneos"
         elif a == "gf_desempate" and f:
             msg, anchor = admin_double_option(f, (form.get("v") or ["0"])[0] == "1"), "#torneos"
         elif a in ("lb_orden", "lb_orden_auto") and f:
