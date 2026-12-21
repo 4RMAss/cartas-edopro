@@ -69,7 +69,7 @@ URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.57"
+VERSION = "3.58"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -2244,7 +2244,13 @@ def double_elim(t, seeds):
     if len(lc) > 1:
         lc = lb_round([(lc[i], lc[i + 1]) for i in range(0, len(lc), 2)])
     for r in range(1, len(losers)):
-        lc = lb_round(list(zip(lc, reversed(losers[r]))))  # al revés, para que no se repitan cruces enseguida
+        # los que bajan de la llave de ganadores entran como en Challonge: en la 1.ª, 3.ª... ronda en que bajan se
+        # cruzan las mitades (los de abajo van arriba), en las otras en el mismo orden; así no se repiten cruces enseguida
+        drop = list(losers[r])
+        if r % 2 == 1 and len(drop) > 1:
+            h = len(drop) // 2
+            drop = drop[h:] + drop[:h]
+        lc = lb_round(list(zip(drop, lc)))
         if r < len(losers) - 1 and len(lc) > 1:
             lc = lb_round([(lc[i], lc[i + 1]) for i in range(0, len(lc), 2)])
     lb_champ = lc[0] if lc else BYE
