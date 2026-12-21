@@ -77,6 +77,19 @@ function s.operation(e,tp,eg,ep,ev,re,r,rp)
 	end
 end
 
+--inmune a los efectos de otras cartas, salvo los que ponen Contadores de Velocidad (Doom Accelerator, Acceleration Zone...):
+--si no, el motor no deja que otra carta le ponga contadores
+function s.immval(e,te)
+	local oc=te:GetOwner()
+	if oc==e:GetOwner() then return false end
+	local mt=oc:GetMetatable()
+	if mt and mt.counter_place_list then
+		for _,ct in ipairs(mt.counter_place_list) do
+			if ct==0x91 then return false end
+		end
+	end
+	return true
+end
 --las dos "Speed World (Free Version)" comparten esta marca: solo una se activa al empezar el Duelo
 local FLAG=276448299
 function s.common(c)
@@ -102,7 +115,7 @@ function s.common(c)
 	e2:SetProperty(EFFECT_FLAG_SINGLE_RANGE+EFFECT_FLAG_CANNOT_DISABLE)
 	e2:SetRange(LOCATION_FZONE)
 	e2:SetCode(EFFECT_IMMUNE_EFFECT)
-	e2:SetValue(function(e,te) return te:GetOwner()~=e:GetOwner() end)
+	e2:SetValue(s.immval)
 	c:RegisterEffect(e2)
 	--No puede ser objetivo de efectos de cartas
 	local e2b=Effect.CreateEffect(c)
@@ -154,6 +167,17 @@ function s.common(c)
 	e5:SetCondition(function(e,tp) return not Duel.IsPlayerAffectedByEffect(tp,100100090) end)
 	e5:SetOperation(function(e) e:GetHandler():AddCounter(0x91,1) end)
 	c:RegisterEffect(e5)
+	--Cuando esta carta gana Contadores de Velocidad, lo avisa a todo el campo (el aviso del motor solo lo ve esta carta);
+	--así responde "Acceleration Zone (Anime)"
+	local e7=Effect.CreateEffect(c)
+	e7:SetType(EFFECT_TYPE_SINGLE+EFFECT_TYPE_CONTINUOUS)
+	e7:SetProperty(EFFECT_FLAG_CANNOT_DISABLE+EFFECT_FLAG_UNCOPYABLE)
+	e7:SetCode(EVENT_ADD_COUNTER+0x91)
+	e7:SetOperation(function(e,tp,eg,ep,ev,re,r,rp)
+		local c=e:GetHandler()
+		if c:IsLocation(LOCATION_FZONE) then Duel.RaiseEvent(c,EVENT_CUSTOM+276448314,re,r,rp,c:GetControler(),ev) end
+	end)
+	c:RegisterEffect(e7)
 end
 --Inicio del Duelo (lo hace la primera Speed World (Free Version) que lo procese, para los 2 jugadores a la vez):
 --cada jugador activa su Speed World (Free Version) de la mano o el Deck. Si los dos llevan una y son distintas,

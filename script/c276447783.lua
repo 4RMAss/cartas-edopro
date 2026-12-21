@@ -8,7 +8,8 @@ function s.initial_effect(c)
 	e0:SetType(EFFECT_TYPE_SINGLE+EFFECT_TYPE_CONTINUOUS)
 	e0:SetCode(EVENT_DESTROYED)
 	e0:SetCondition(function(e,tp,eg,ep,ev,re,r) return r&(REASON_BATTLE|REASON_EFFECT)~=0 end)
-	e0:SetOperation(function(e) e:GetHandler():RegisterFlagEffect(id,RESET_EVENT|RESETS_STANDARD|RESET_PHASE|PHASE_END,0,1) end)
+	--(la marca no se borra al llegar al Cementerio o quedar desterrada: solo si vuelve al campo, a la mano o al Deck)
+	e0:SetOperation(function(e) e:GetHandler():RegisterFlagEffect(id,RESET_EVENT|RESET_TOFIELD|RESET_TOHAND|RESET_TODECK|RESET_PHASE|PHASE_END,0,1) end)
 	c:RegisterEffect(e0)
 	local e1=Effect.CreateEffect(c)
 	e1:SetDescription(aux.Stringid(id,0))
@@ -22,9 +23,10 @@ function s.initial_effect(c)
 	e1:SetOperation(s.operation)
 	c:RegisterEffect(e1)
 end
-local MYSTIC={511009186,276447794,276447795}
+--(Mystic Knight y Mystic Magician del servidor llevan el código de su versión base: 511009187 y 511009188)
+local MYSTIC={511009186,511009187,511009188}
 function s.filter(c,e,tp)
-	return c:IsCode(table.unpack(MYSTIC)) and c:IsCanBeSpecialSummoned(e,0,tp,true,false)
+	return c:IsCode(table.unpack(MYSTIC)) and c:IsCanBeSpecialSummoned(e,0,tp,true,true)
 end
 function s.target(e,tp,eg,ep,ev,re,r,rp,chk)
 	if chk==0 then return Duel.GetLocationCount(tp,LOCATION_MZONE)>0
@@ -36,5 +38,5 @@ function s.operation(e,tp,eg,ep,ev,re,r,rp)
 	local g=Duel.GetMatchingGroup(aux.NecroValleyFilter(s.filter),tp,LOCATION_GRAVE,0,nil,e,tp)
 	if #g==0 then return end
 	local tc=g:RandomSelect(tp,1):GetFirst()
-	Duel.SpecialSummon(tc,0,tp,tp,true,false,POS_FACEUP)
+	if Duel.SpecialSummon(tc,0,tp,tp,true,true,POS_FACEUP)>0 then tc:CompleteProcedure() end
 end

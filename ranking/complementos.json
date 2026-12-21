@@ -54,6 +54,18 @@
    "carta": "Mystic Revolution",
    "personaje": "Blair",
    "efecto": "Corrige el error de su script (no se podía activar): tributa un «Mystic Baby» boca arriba e invoca, desde la mano, el Deck o el Cementerio, el monstruo que nombra su texto (p. ej. Mystic Dragon), como dice la carta."
+  },
+  {
+   "id": 511000976,
+   "carta": "Magnetic Storm",
+   "personaje": "",
+   "efecto": "Corrige su condición: «si es la única carta en tu Zona de Magias y Trampas» contaba también la Zona de Campo (Speed World), así que nunca se podía activar. Ahora solo cuenta las Zonas de Magias y Trampas."
+  },
+  {
+   "id": 100000176,
+   "carta": "Mysterious Cat Transformation",
+   "personaje": "",
+   "efecto": "Corrige dos errores: no se podía activar (le faltaba poder activarse en el Damage Step, cuando se destruye el «Stray Cat») y no invocaba a «Monster Cat» desde el Cementerio. Sirve para los gatos del juego y para los del servidor."
   }
  ]
 }
