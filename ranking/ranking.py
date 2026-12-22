@@ -74,7 +74,7 @@ PIC_URLS = [URL_BASE[:-len("ranking/")] + "pics/{}.jpg" if URL_BASE.endswith("ra
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.62"
+VERSION = "3.63"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -524,6 +524,10 @@ def updater():
             except Exception as exc:
                 print(f"No se pudo actualizar {os.path.basename(path)}:", exc, flush=True)
         CHAR.load()
+        try:
+            import_repo_steals()
+        except Exception as exc:
+            print("No se pudieron anotar los robos de correcciones.json:", exc, flush=True)
         if URL_BASE:
             try:
                 update_self()
@@ -718,6 +722,8 @@ def init_db():
         # modalidad Robo de cartas: por cada match ganado, el ganador se queda con 1 carta del deck del que perdió
         con.execute("""create table if not exists steals(id integer primary key autoincrement, tid text, mkey text,
             ts integer, winner text, loser text, card integer, wchar text, lchar text, unique(tid, mkey))""")
+        # robos de correcciones.json («robos») ya guardados: cada uno entra una sola vez (si se quita desde /admin no vuelve)
+        con.execute("create table if not exists steal_imports(clave text primary key, ts integer)")
 
 
 def scan_once():
@@ -1356,6 +1362,7 @@ def admin_robo_html(duels, tours):
     parts = []
     for t in rts:
         done = {x["mkey"]: x for x in t["steals"]}
+        repo = [x for x in t["steals"] if str(x["mkey"]).startswith("repo:")]  # anotados en correcciones.json
         lost = {}
         for x in t["steals"]:
             lost.setdefault(x["loser"].lower(), Counter())[x["card"]] += 1
@@ -1366,6 +1373,11 @@ def admin_robo_html(duels, tours):
                     f'<b>{html.escape(m["loser"])}</b>{" (" + html.escape(m["lchar"]) + ")" if m["lchar"] else ""}'
                     f'<span class="muted"> · {m["score"]} · {when}</span>')
             x = done.get(m["key"])
+            if not x:  # robo de ese match anotado en correcciones.json
+                x = next((y for y in repo if y["winner"].lower() == m["winner"].lower()
+                          and y["loser"].lower() == m["loser"].lower()), None)
+                if x:
+                    repo.remove(x)
             if x:
                 items.append(f'<div class="duel">{head}<div class="tline">🃏 Robó <b>«{html.escape(card_label(x["card"]))}»</b></div>'
                              f'<form method="post" action="/admin"><input type="hidden" name="f" value="{x["id"]}">'
@@ -1382,11 +1394,72 @@ def admin_robo_html(duels, tours):
                               ("pg", m["wchar"]), ("pp", m["lchar"]), ("ts", m["ts"])))
             items.append(f'<div class="duel">{head}<form method="post" action="/admin" class="score">{hidden}'
                          f'<div class="cpicks">{opts}</div><button name="a" value="robo">🃏 Anotar robo</button></form></div>')
+        for x in repo:  # robos de correcciones.json sin su duelo en la página
+            items.append(f'<div class="duel"><b>{html.escape(x["winner"])}</b> ganó a <b>{html.escape(x["loser"])}</b>'
+                         f'<span class="muted"> · sin duelo (anotado en correcciones.json)</span><div class="tline">🃏 Robó '
+                         f'<b>«{html.escape(card_label(x["card"]))}»</b></div><form method="post" action="/admin">'
+                         f'<input type="hidden" name="f" value="{x["id"]}"><button class="r" name="a" '
+                         f'value="robo_quitar">Quitar este robo</button></form></div>')
         body = "".join(items) or '<p class="sub">Todavía no hay matches terminados en este torneo.</p>'
         parts.append(f'<details class="tours"{" open" if t["state"] != "Terminado" else ""}><summary>'
                      f'{html.escape(t["name"])} · {html.escape(t["state"])} · {len(t["steals"])} robo(s)</summary>{body}</details>')
+    warn = "".join(f'<div class="muted"><span class="warn">⚠ correcciones.json</span> {html.escape(x)}</div>'
+                   for x in REPO_STEAL_ISSUES)
     return (f'<h2 id="robos">🃏 Robo de cartas</h2><p class="sub">Por cada match ganado, elige la carta del deck del que '
-            f'perdió que se llevó el ganador. Quedan anotadas en la página del torneo.</p>{"".join(parts)}')
+            f'perdió que se llevó el ganador. Quedan anotadas en la página del torneo.</p>{warn}{"".join(parts)}')
+
+
+REPO_STEAL_ISSUES = []  # robos de correcciones.json que no se pudieron anotar (se avisa en /admin)
+
+
+def import_repo_steals():
+    """Robos anotados en correcciones.json («robos»): para los matches que no se pueden anotar desde /admin (p. ej. si
+    falta el duelo). Cada uno se guarda una sola vez en la base de datos, como si se hubiera anotado desde /admin.
+    «torneo» vacío = el torneo con Robo de cartas que está en curso y tiene a los dos jugadores."""
+    entries = [e for e in (load_json(CORR, {}).get("robos") or [])
+               if isinstance(e, dict) and str(e.get("clave") or "").strip()]
+    issues = []
+    if entries:
+        with db_lock, db() as con:
+            done = {r[0] for r in con.execute("select clave from steal_imports")}
+        todo = [e for e in entries if str(e["clave"]).strip() not in done]
+        if todo:
+            amap = alias_map()
+            key = lambda n: pname(str(n or ""), amap).lower()
+            tours = tournaments_info()
+            now = time.time()
+            for e in todo:
+                clave = str(e["clave"]).strip()
+                w, l = key(e.get("ganador")), key(e.get("perdedor"))
+                try:
+                    card = int(e.get("carta"))
+                except (TypeError, ValueError):
+                    issues.append(f"«{clave}»: falta el número de la carta.")
+                    continue
+                want = str(e.get("torneo") or "").strip().lower()
+                cands = [t for t in tours if t["robo"] and {w, l} <= {key(u) for u in t["everyone"]}
+                         and ((want in (t["name"].lower(), t["id"].lower())) if want else t["start"] <= now < t["end"])]
+                if len(cands) != 1:
+                    issues.append(f"«{clave}»: " + ("no encontré un torneo con Robo de cartas en curso donde jueguen "
+                                                    f"{e.get('ganador')} y {e.get('perdedor')}." if not cands else
+                                                    "hay más de un torneo posible; escribe su nombre en «torneo»."))
+                    continue
+                t = cands[0]
+                unit = {key(u): u for u in t["everyone"]}
+                ts = int(now)
+                if str(e.get("fecha") or "").strip():
+                    try:
+                        ts = int(datetime.strptime(str(e["fecha"]).strip(), "%Y-%m-%d %H:%M").replace(tzinfo=TZ).timestamp())
+                    except ValueError:
+                        pass
+                pc = t.get("pchars") or {}
+                with db_lock, db() as con:
+                    con.execute("insert or ignore into steals(tid, mkey, ts, winner, loser, card, wchar, lchar) "
+                                "values(?,?,?,?,?,?,?,?)", (t["id"], "repo:" + clave, ts, unit[w], unit[l], card,
+                                                            pc.get(unit[w].lower(), ""), pc.get(unit[l].lower(), "")))
+                    con.execute("insert or ignore into steal_imports(clave, ts) values(?,?)", (clave, int(now)))
+                print(f"Robo anotado desde correcciones.json: {unit[w]} le robó {card} a {unit[l]} ({t['name']})", flush=True)
+    REPO_STEAL_ISSUES[:] = issues
 
 
 def admin_add_steal(form):

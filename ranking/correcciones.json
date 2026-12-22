@@ -1,5 +1,5 @@
 {
- "_ayuda": "Correcciones de 4RMAss a los duelos del ranking. 'anular': el duelo no cuenta. 'personajes': el personaje que usó un jugador en ese duelo (cuando su deck aún no está registrado). Cada duelo se reconoce por 'fecha' (la fecha y hora exactas que muestra la página, hora de Lima, AAAA-MM-DD HH:MM), los jugadores y, si se pone, el 'ganador'.",
+ "_ayuda": "Correcciones de 4RMAss a los duelos del ranking. 'anular': el duelo no cuenta. 'personajes': el personaje que usó un jugador en ese duelo (cuando su deck aún no está registrado). Cada duelo se reconoce por 'fecha' (la fecha y hora exactas que muestra la página, hora de Lima, AAAA-MM-DD HH:MM), los jugadores y, si se pone, el 'ganador'. 'robos': robos de cartas de un torneo con la modalidad Robo de cartas que no se pueden anotar desde /admin (p. ej. si falta el duelo): 'ganador', 'perdedor', 'carta' (su número), 'clave' (un nombre único; cada robo se anota una sola vez y, si se quita desde /admin, no vuelve), 'torneo' (vacío = el torneo con Robo de cartas en curso) y, si se sabe, 'fecha'. Se anotan en el orden de la lista.",
  "anular": [
   {
    "fecha": "2026-11-28 16:42",
@@ -21,6 +21,40 @@
    "fecha": "2026-11-28 16:07",
    "jugador": "Kiiro:546L",
    "personaje": "Crowler"
+  }
+ ],
+ "robos": [
+  {
+   "clave": "danny-andromeda-harpie",
+   "torneo": "",
+   "ganador": "Danny",
+   "perdedor": "Andromeda",
+   "carta": 18144507,
+   "nota": "Harpie's Feather Duster"
+  },
+  {
+   "clave": "danny-chito-draining",
+   "torneo": "",
+   "ganador": "Danny",
+   "perdedor": "Chito",
+   "carta": 43250041,
+   "nota": "Draining Shield (falta el duelo)"
+  },
+  {
+   "clave": "lucius-danny-harpie",
+   "torneo": "",
+   "ganador": "Lucius",
+   "perdedor": "Danny",
+   "carta": 18144507,
+   "nota": "Harpie's Feather Duster (la que Danny le robó a Andromeda)"
+  },
+  {
+   "clave": "kiiro-andromeda-mirror",
+   "torneo": "",
+   "ganador": "Kiiro",
+   "perdedor": "Andromeda",
+   "carta": 513000002,
+   "nota": "Mirror Wall (llave de perdedores)"
   }
  ]
 }
