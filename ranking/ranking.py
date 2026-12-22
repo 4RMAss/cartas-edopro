@@ -74,7 +74,7 @@ PIC_URLS = [URL_BASE[:-len("ranking/")] + "pics/{}.jpg" if URL_BASE.endswith("ra
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.63"
+VERSION = "3.64"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -1299,10 +1299,23 @@ def tour_matches(t, duels):
     return sorted(out, key=lambda m: -m["ts"])
 
 
+def without_stolen(deck, stolen):
+    """El deck sin las copias robadas: de cada carta robada se quitan tantas copias como veces se robó."""
+    left = Counter(stolen or {})
+    out = []
+    for c in deck:
+        if left.get(c, 0) > 0:
+            left[c] -= 1
+        else:
+            out.append(c)
+    return out
+
+
 def robo_rules_text():
     return ("Modalidad Robo de cartas: todos empiezan con el deck inicial de su personaje (el del apartado Decks). "
-            "Por cada match que gana, el ganador se queda con 1 carta del deck del que perdió y la suma al deck de "
-            "su personaje; el que perdió ya no puede usarla en este torneo. Las cartas robadas solo valen en este torneo.")
+            "Por cada match que gana, el ganador se queda con 1 copia de 1 carta del deck del que perdió (no con todas "
+            "las copias de esa carta) y la suma al deck de su personaje; el que perdió se queda con una copia menos. "
+            "Las cartas robadas solo valen en este torneo.")
 
 
 def robo_html(t):
@@ -1593,8 +1606,8 @@ def chars_ok(t, d):
             if not got or not char_match(want, got):
                 stolen = (t.get("stolen_by") or {}).get(n.lower()) if t.get("robo") else None
                 deck = d["decks"][s][i] if stolen and i < len(d.get("decks", [[], []])[s]) else None
-                if deck:  # se vuelve a reconocer sin las cartas que robó en este torneo
-                    got = CHAR.detect([c for c in deck if c not in stolen])[0]
+                if deck:  # se vuelve a reconocer sin las copias que robó en este torneo (1 por robo)
+                    got = CHAR.detect(without_stolen(deck, stolen))[0]
                     if got and char_match(want, got):
                         continue
                 return False
@@ -1726,7 +1739,8 @@ def tournaments_info():
                 "manual_places": [u for u in (next((x for x in units if x.lower() == pname(str(n), amap).lower()), None)
                                               for n in places_db.get(tid, [])) if u],
                 "steals": steals.get(tid, []),
-                "stolen_by": {k: {x["card"] for x in steals.get(tid, []) if x["winner"].lower() == k}
+                # copias robadas de cada carta (cada robo es 1 copia)
+                "stolen_by": {k: Counter(x["card"] for x in steals.get(tid, []) if x["winner"].lower() == k)
                               for k in {x["winner"].lower() for x in steals.get(tid, [])}},
                 "open": open_,
                 "signups": signups,
@@ -2803,8 +2817,10 @@ def duel_line(d, period=None):
     tr = d.get("tour") or {}
     for side in (0, 1):
         for i, (name, bad) in enumerate(zip(d["team" + str(side)], d.get("foreign", [[], []])[side])):
-            if bad and tr.get("robo"):  # en Robo de cartas, las cartas robadas en ese torneo sí valen
-                bad = [c for c in bad if c not in (tr.get("stolen_by") or {}).get(name.lower(), set())]
+            if bad and tr.get("robo"):  # en Robo de cartas valen las cartas robadas en ese torneo: 1 copia por robo
+                stolen = (tr.get("stolen_by") or {}).get(name.lower()) or Counter()
+                deck = d["decks"][side][i] if i < len(d.get("decks", [[], []])[side]) else []
+                bad = [c for c in bad if deck.count(c) > stolen.get(c, 0)]
             if bad:
                 ch = d["chars"][side][i][0] if i < len(d["chars"][side]) else None
                 names = [card_label(c) for c in bad]
