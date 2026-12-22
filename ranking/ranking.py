@@ -66,10 +66,15 @@ CDB_URLS = [("cards.cdb", "https://raw.githubusercontent.com/ProjectIgnis/BabelC
 COMPL_OFF = os.path.join(REPLAYS, "complementos_apagados.txt")
 # las demás direcciones salen de la de personajes.json (misma carpeta "ranking" del repositorio)
 URL_BASE = CHARS_URL[:-len("personajes.json")] if CHARS_URL.endswith("personajes.json") else ""
+# imágenes de las cartas: primero las del repositorio del server (pics/), si no está ahí, las del repositorio
+# pics-edopro (todas las cartas: oficiales, anime/manga y las del server)
+PIC_URLS = [URL_BASE[:-len("ranking/")] + "pics/{}.jpg" if URL_BASE.endswith("ranking/")
+            else "https://raw.githubusercontent.com/4RMAss/cartas-edopro/main/pics/{}.jpg",
+            "https://raw.githubusercontent.com/4RMAss/pics-edopro/main/pics/{}.jpg"]
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.59"
+VERSION = "3.60"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -1322,6 +1327,25 @@ def robo_html(t):
             f'<p class="sub"><a href="/decks">Ver los decks iniciales de los personajes</a></p>{rows}{people_html}')
 
 
+BLANK_GIF = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"  # imagen vacía
+
+
+def card_pic_tag(cid):
+    """Imagen de una carta: la de pics/ del repositorio del server o, si no está, la de pics-edopro."""
+    urls = [u.format(int(cid)) for u in PIC_URLS]
+    nxt = "".join(f"if(!this.dataset.k){{this.dataset.k=1;this.src='{u}';return}}" for u in urls[1:2])
+    return (f'<img src="{urls[0]}" loading="lazy" alt="" '
+            f'onerror="{nxt}this.onerror=null;this.src=\'{BLANK_GIF}\';this.classList.add(\'nopic\')">')
+
+
+def steal_pick(cid, n, first=False):
+    """Una carta del deck del que perdió, para elegirla tocando su imagen."""
+    name = html.escape(card_label(cid))
+    return (f'<label class="cpick" title="{name}"><input type="radio" name="carta" value="{cid}"'
+            f'{" required" if first else ""}>{card_pic_tag(cid)}'
+            f'{f"<b class=cnum>×{n}</b>" if n > 1 else ""}<span>{name}</span></label>')
+
+
 def admin_robo_html(duels, tours):
     """Anotar qué carta robó cada ganador (modalidad Robo de cartas)."""
     now = time.time()
@@ -1348,8 +1372,8 @@ def admin_robo_html(duels, tours):
                              f'<button class="r" name="a" value="robo_quitar">Quitar este robo</button></form></div>')
                 continue
             cnt = Counter(m["deck"])
-            opts = "".join(f'<option value="{c}">{html.escape(card_label(c))}{" ×" + str(n) if n > 1 else ""}</option>'
-                           for c, n in sorted(cnt.items(), key=lambda kv: card_label(kv[0]).lower()))
+            opts = "".join(steal_pick(c, n, i == 0)
+                           for i, (c, n) in enumerate(sorted(cnt.items(), key=lambda kv: card_label(kv[0]).lower())))
             if not opts:
                 items.append(f'<div class="duel">{head}<div class="muted">No se pudo leer el deck del que perdió.</div></div>')
                 continue
@@ -1357,7 +1381,7 @@ def admin_robo_html(duels, tours):
                              (("tid", t["id"]), ("mkey", m["key"]), ("ganador", m["winner"]), ("perdedor", m["loser"]),
                               ("pg", m["wchar"]), ("pp", m["lchar"]), ("ts", m["ts"])))
             items.append(f'<div class="duel">{head}<form method="post" action="/admin" class="score">{hidden}'
-                         f'<select name="carta">{opts}</select><button name="a" value="robo">🃏 Anotar robo</button></form></div>')
+                         f'<div class="cpicks">{opts}</div><button name="a" value="robo">🃏 Anotar robo</button></form></div>')
         body = "".join(items) or '<p class="sub">Todavía no hay matches terminados en este torneo.</p>'
         parts.append(f'<details class="tours"{" open" if t["state"] != "Terminado" else ""}><summary>'
                      f'{html.escape(t["name"])} · {html.escape(t["state"])} · {len(t["steals"])} robo(s)</summary>{body}</details>')
@@ -2439,7 +2463,7 @@ form.nt label{display:flex;flex-direction:column;gap:3px;margin:7px 0;font-size:
 form.nt input,form.nt select,form.score input{background:#0f1320;color:#e8ecf5;border:1px solid #3c4878;border-radius:7px;padding:7px;font-size:.9rem}
 #t_tab input{width:100%;box-sizing:border-box}#t_tab input.bad{border-color:#ff6b6b;background:#2a1418}#t_tab input.new{border-color:#d9b44a}
 #t_tab td{padding:4px}form.score{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 0;border-top:1px solid #232a42;font-size:.88rem}
-form.score input{width:46px;padding:5px}.okmsg{background:#173a26;border-radius:8px;padding:8px 10px}.tline{margin:5px 0;line-height:1.5}.tchar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px}.th3{margin:.8em 0 .3em;font-size:1rem;color:#ffd56b}.tpods{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0 8px}.tpods span{background:#171c2e;border:1px solid #2a3150;border-radius:9px;padding:6px 10px;font-weight:700}.tpods span.muted{background:none;border:0;font-weight:400}.adm-sec [id]{scroll-margin-top:130px}.adm-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 4px;position:sticky;top:0;z-index:5;background:#0f1320;padding:6px 0}.adm-tabs a{text-decoration:none;font-size:.88rem;font-weight:600;padding:7px 11px;border-radius:9px;background:#1a2040;border:1px solid #3a4468;color:#e8ecff}.adm-tabs a.on{background:#ffd56b;color:#1b1600;border-color:#ffd56b}.errmsg{background:#4a1f26;border-radius:8px;padding:8px 10px}.match .tbd{color:#7f88a0;font-style:italic}
+form.score input{width:46px;padding:5px}.cpicks{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:8px;width:100%;max-height:440px;overflow-y:auto;padding:4px 2px}.cpick{position:relative;display:flex;flex-direction:column;align-items:center;gap:3px;cursor:pointer;font-size:.7rem;line-height:1.15;text-align:center;color:#c9d2ea}.cpick input{position:absolute;opacity:0;width:1px;height:1px}.cpick img{width:100%;aspect-ratio:1000/1458;object-fit:cover;border-radius:5px;background:#1b2136;border:2px solid transparent}.cpick img.nopic{border:2px dashed #3c4878}.cpick input:checked~img{border-color:#ffd54a;box-shadow:0 0 0 3px #ffd54a88}.cpick input:checked~span{color:#ffd54a;font-weight:700}.cpick input:focus-visible~img{outline:2px solid #7aa2ff}.cpick .cnum{position:absolute;top:4px;right:4px;background:#000c;color:#fff;border-radius:6px;padding:1px 5px;font-size:.72rem}.cpick span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.okmsg{background:#173a26;border-radius:8px;padding:8px 10px}.tline{margin:5px 0;line-height:1.5}.tchar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px}.th3{margin:.8em 0 .3em;font-size:1rem;color:#ffd56b}.tpods{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0 8px}.tpods span{background:#171c2e;border:1px solid #2a3150;border-radius:9px;padding:6px 10px;font-weight:700}.tpods span.muted{background:none;border:0;font-weight:400}.adm-sec [id]{scroll-margin-top:130px}.adm-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 4px;position:sticky;top:0;z-index:5;background:#0f1320;padding:6px 0}.adm-tabs a{text-decoration:none;font-size:.88rem;font-weight:600;padding:7px 11px;border-radius:9px;background:#1a2040;border:1px solid #3a4468;color:#e8ecff}.adm-tabs a.on{background:#ffd56b;color:#1b1600;border-color:#ffd56b}.errmsg{background:#4a1f26;border-radius:8px;padding:8px 10px}.match .tbd{color:#7f88a0;font-style:italic}
 .usage{display:flex;align-items:center;gap:8px;margin:4px 0;font-size:.88rem}
 .usage .lbl{width:150px;flex-shrink:0}.usage .b{height:14px;background:#5b4bb0;border-radius:4px}
 .dl{font-size:.78rem;margin-left:6px;white-space:nowrap}
