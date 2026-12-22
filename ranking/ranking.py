@@ -74,7 +74,7 @@ PIC_URLS = [URL_BASE[:-len("ranking/")] + "pics/{}.jpg" if URL_BASE.endswith("ra
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.61"
+VERSION = "3.62"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -2911,13 +2911,19 @@ def bracket_html(t, rounds=None, final_title="Final", champ_box=True):
             f'{svg}{"".join(heads)}{"".join(boxes)}</div></div>')
 
 
-def de_assign_steals(t, de):
-    """Pone en cada llave de la doble eliminación la carta que robó el ganador (modalidad Robo de cartas). Los robos
-    de cada pareja van en orden: el 1.º a su primer cruce, el 2.º al siguiente, y solo si coincide quién ganó."""
+def assign_steals(t, matches):
+    """Modalidad Robo de cartas: pone en cada llave de la eliminatoria (de cualquier formato) la carta que robó el
+    ganador. Solo cuentan los robos de la eliminatoria (en grupos y en la Champions, los de después de empezar la
+    eliminatoria). Los robos de cada pareja van en orden: el 1.º a su primer cruce, el 2.º al siguiente (doble
+    eliminación), y solo si coincide quién ganó."""
+    if not t.get("robo"):
+        return False
+    ko = t.get("ko_start") if t.get("format") in ("grupos+eliminacion", "champions") else None
     by_pair = {}
     for x in sorted(t.get("steals") or [], key=lambda x: (x["ts"], x["id"])):
-        by_pair.setdefault(frozenset((x["winner"].lower(), x["loser"].lower())), []).append(x)
-    played = [m for rnd in de["wb"] + de["lb"] + [de["gf"]] for m in rnd
+        if ko is None or x["ts"] >= ko:
+            by_pair.setdefault(frozenset((x["winner"].lower(), x["loser"].lower())), []).append(x)
+    played = [m for m in matches
               if m.get("winner") not in (None, BYE) and BYE not in (m["a"], m["b"]) and None not in (m["a"], m["b"])]
     ptr, found = {}, False
     for m in sorted(played, key=lambda m: m.get("meet", 0)):
@@ -2944,6 +2950,14 @@ CARD_BIG_JS = ("<script>function cardBig(i){var d=document.createElement('div');
                "var g=document.createElement('img');g.src=i.currentSrc||i.src;var p=document.createElement('p');"
                "p.textContent=i.dataset.n||'';d.appendChild(g);d.appendChild(p);d.onclick=function(){d.remove()};"
                "document.body.appendChild(d)}</script>")
+STEAL_NOTE = ('<p class="sub">🃏 Junto al ganador de cada llave sale la carta que le robó al que perdió (tócala para '
+              'verla en grande).</p>' + CARD_BIG_JS)
+
+
+def ko_bracket_html(t):
+    """La eliminatoria (eliminación directa, grupos + eliminatoria y Champions) con las cartas robadas."""
+    robos = assign_steals(t, [m for rnd in (t.get("bracket") or []) for m in rnd])
+    return (STEAL_NOTE if robos else "") + bracket_html(t)
 
 
 def de_player(p, w, win, pchars, bye=False, card=None):
@@ -2978,7 +2992,7 @@ def double_html(t):
         return ""
     pc = t.get("pchars") or {}
     need = t["bo"] // 2 + 1
-    robos = de_assign_steals(t, de)
+    robos = assign_steals(t, [m for rnd in de["wb"] + de["lb"] + [de["gf"]] for m in rnd])
     final_txt = ("La gran final la juegan el ganador de cada llave; si gana el que viene de la de perdedores, se juega una "
                  "final más (desempate), porque el otro todavía no había perdido ninguna llave." if t.get("gf_reset") else
                  "La gran final (un solo match) la juegan el ganador de cada llave: quien la gana es el campeón.")
@@ -2986,8 +3000,7 @@ def double_html(t):
              f'duelo(s) primero. Nadie queda fuera hasta perder 2 llaves: quien pierde en la llave de ganadores (en '
              f'cualquier ronda, también la semifinal y la final) baja a la llave de perdedores, y quien pierde en la de '
              f'perdedores queda eliminado. {final_txt}</p>',
-             ('<p class="sub">🃏 Junto al ganador de cada llave sale la carta que le robó al que perdió (tócala para '
-              'verla en grande).</p>' + CARD_BIG_JS if robos else ''),
+             STEAL_NOTE if robos else "",
              '<h3>🏅 Llave de ganadores</h3>' + bracket_html(t, de["wb"], "Final de ganadores", False)]
     if de["lb"]:
         parts.append('<h3>🔻 Llave de perdedores</h3>' + de_cols_html(de["lb"], pc))
@@ -3073,7 +3086,7 @@ def tournament_body(t):
         when = (f' <span class="muted">(desde el {html.escape(t["ko_txt"])})</span>'
                 if t["format"] == "grupos+eliminacion" and t["ko_txt"] else "")
         parts.append(f'<h2>Eliminatoria{when}</h2><p class="sub">Al mejor de {t["bo"]}: pasa quien gane '
-                     f'{t["bo"] // 2 + 1} duelo(s) primero.</p>{bracket_html(t)}')
+                     f'{t["bo"] // 2 + 1} duelo(s) primero.</p>{ko_bracket_html(t)}')
     if t["format"] == "champions":
         parts.append(champions_html(t))
     if t["format"] == "doble":
@@ -3127,7 +3140,7 @@ def champions_html(t):
     when = f' <span class="muted">(desde el {html.escape(t["ko_txt"])})</span>' if t["ko_txt"] else ""
     out += (f'<h2>Eliminatoria{when}</h2><p class="sub">Al mejor de {t["bo"]}: pasa quien gane {t["bo"] // 2 + 1} '
             f'duelo(s) primero. Los cruces salen de la tabla de la fase liga cuando empieza la eliminatoria.</p>'
-            f'{bracket_html(t)}')
+            f'{ko_bracket_html(t)}')
     return out
 
 
