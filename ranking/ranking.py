@@ -74,7 +74,7 @@ PIC_URLS = [URL_BASE[:-len("ranking/")] + "pics/{}.jpg" if URL_BASE.endswith("ra
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.64"
+VERSION = "3.65"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -1710,6 +1710,9 @@ def tournaments_info():
                     end_txt = datetime.fromtimestamp(end, TZ).strftime("%Y-%m-%d")
                 if early[1]:
                     champion = pname(early[1], amap)
+            # robos con el nombre con el que se ve ahora cada jugador (aunque se anotaran con otro de sus nicks)
+            tsteals = [dict(x, winner=pname(x["winner"], amap), loser=pname(x["loser"], amap))
+                       for x in steals.get(tid, [])]
             out.append({
                 "name": name,
                 "id": tid,
@@ -1738,10 +1741,10 @@ def tournaments_info():
                 "rules": rules_db.get(tid, str(t.get("reglas") or "")).strip(),
                 "manual_places": [u for u in (next((x for x in units if x.lower() == pname(str(n), amap).lower()), None)
                                               for n in places_db.get(tid, [])) if u],
-                "steals": steals.get(tid, []),
+                "steals": tsteals,
                 # copias robadas de cada carta (cada robo es 1 copia)
-                "stolen_by": {k: Counter(x["card"] for x in steals.get(tid, []) if x["winner"].lower() == k)
-                              for k in {x["winner"].lower() for x in steals.get(tid, [])}},
+                "stolen_by": {k: Counter(x["card"] for x in tsteals if x["winner"].lower() == k)
+                              for k in {x["winner"].lower() for x in tsteals}},
                 "open": open_,
                 "signups": signups,
                 "bo": max(1, int(t.get("al_mejor_de") or 1)),
