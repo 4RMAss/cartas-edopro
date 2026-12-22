@@ -74,7 +74,7 @@ PIC_URLS = [URL_BASE[:-len("ranking/")] + "pics/{}.jpg" if URL_BASE.endswith("ra
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.60"
+VERSION = "3.61"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -2202,6 +2202,9 @@ def de_match(t, a, b, need, st):
     first = key not in st["met"]
     st["met"].add(key)
     m["rematch"] = not first
+    cnt = st.setdefault("cnt", {})
+    m["meet"] = cnt.get(key, 0)  # 0 = primer cruce de la pareja, 1 = segundo...
+    cnt[key] = m["meet"] + 1
     while i < len(log) and m["winner"] is None:
         if log[i] == a.lower():
             m["wa"] += 1
@@ -2433,7 +2436,7 @@ background:#3a3216;border:1px solid #ffd56b;border-radius:12px}
 .de-col h4{margin:4px 0;color:#9fb3ff;font-size:.8rem;text-align:center}.de-m{border:1px solid #2a3150;border-radius:8px;margin:6px 0;background:#171c2e;overflow:hidden}
 .de-p{display:flex;align-items:center;gap:5px;padding:4px 6px 4px 4px;font-size:.84rem;min-height:30px}.de-p+.de-p{border-top:1px solid #262d47}
 .de-p .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.de-p b{min-width:12px;text-align:center}
-.de-p .bk-av{width:30px;height:30px}.de-p.w{background:#17291f}.de-p.w .nm{color:#7ee2a1;font-weight:700}.de-p.l{opacity:.62}
+.de-p .bk-av{width:30px;height:30px}.stl{flex:none;width:27px;height:39px;object-fit:cover;border-radius:3px;border:1px solid #ffd54a;background:#1b2136;cursor:zoom-in}.de-p .stl{width:22px;height:32px}.cbig{position:fixed;inset:0;z-index:999;background:#000d;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;cursor:zoom-out}.cbig img{max-width:92vw;max-height:80vh;border-radius:10px;box-shadow:0 8px 30px #000}.cbig p{color:#ffe9a8;font-weight:700;margin:0;text-align:center;padding:0 12px}.de-p.w{background:#17291f}.de-p.w .nm{color:#7ee2a1;font-weight:700}.de-p.l{opacity:.62}
 .de-p.tbd{color:#7f88a0;font-style:italic;justify-content:center}
 .de-champ{display:flex;align-items:center;gap:10px;padding:8px 12px;margin:8px 0;background:#3a3216;border:1px solid #ffd56b;border-radius:12px;max-width:340px}
 .de-champ small{display:block;color:#ffd56b;font-size:.75rem}.de-champ b{color:#ffe9a8;font-size:1.05rem}
@@ -2816,9 +2819,11 @@ def bracket_html(t, rounds=None, final_title="Final", champ_box=True):
         return ""
     pchars = t.get("pchars") or {}
     W, H, G, Q, C, CF, TOP = 152, 50, 6, 22, 20, 16, 34  # ancho/alto de casilla, separaciones y espacio de arriba
+    if any(m.get("steal") for rnd in rounds for m in rnd):
+        W = 182  # sitio para la carta robada
     S = len(rounds) - 1  # rondas por lado (sin la final)
 
-    def slot(p, w, win, x, y, side, bye=False):
+    def slot(p, w, win, x, y, side, bye=False, card=None):
         st = f"left:{x}px;top:{y - H / 2:.0f}px;width:{W}px;height:{H}px"
         if p is None:
             return f'<div class="bk-s tbd {side}" style="{st}"><span class="nm">Por definir</span></div>'
@@ -2830,8 +2835,9 @@ def bracket_html(t, rounds=None, final_title="Final", champ_box=True):
         pic = avatar(ch, "bk-av") if ch else '<span class="bk-av ini">?</span>'
         tip = html.escape(p + (f" · {ch}" if ch else ""))
         sc = "" if bye else w  # si pasa directo no hay marcador
+        stl = steal_thumb(card) if card and win == p else ""
         return (f'<div class="bk-s{cls} {side}" style="{st}" title="{tip}">{pic}'
-                f'<span class="nm">{html.escape(p)}</span><b class="sc">{sc}</b></div>')
+                f'<span class="nm">{html.escape(p)}</span>{stl}<b class="sc">{sc}</b></div>')
 
     # alturas (centro de cada casilla) de un lado: la 1.ª ronda en parejas, y cada ronda siguiente al medio de su llave
     ys = []
@@ -2872,8 +2878,8 @@ def bracket_html(t, rounds=None, final_title="Final", champ_box=True):
             for k, m in enumerate(ms):
                 ya, yb = ys[r][2 * k], ys[r][2 * k + 1]
                 bye = BYE in (m["a"], m["b"])
-                boxes.append(slot(m["a"], m["wa"], m["winner"], x, ya, side, bye))
-                boxes.append(slot(m["b"], m["wb"], m["winner"], x, yb, side, bye))
+                boxes.append(slot(m["a"], m["wa"], m["winner"], x, ya, side, bye, m.get("steal")))
+                boxes.append(slot(m["b"], m["wb"], m["winner"], x, yb, side, bye, m.get("steal")))
                 # corchete hacia la siguiente ronda
                 x0 = x + W if side == "L" else x
                 xm = x0 + C / 2 if side == "L" else x0 - C / 2
@@ -2889,8 +2895,8 @@ def bracket_html(t, rounds=None, final_title="Final", champ_box=True):
     xl = S * (W + C)
     xr = xl + W + CF
     heads.append(f'<div class="bk-h fin" style="left:{xl}px;top:{yf - H / 2 - 26:.0f}px;width:{2 * W + CF}px">{final_title}</div>')
-    boxes.append(slot(fm["a"], fm["wa"], fm["winner"], xl, yf, "L"))
-    boxes.append(slot(fm["b"], fm["wb"], fm["winner"], xr, yf, "R"))
+    boxes.append(slot(fm["a"], fm["wa"], fm["winner"], xl, yf, "L", False, fm.get("steal")))
+    boxes.append(slot(fm["b"], fm["wb"], fm["winner"], xr, yf, "R", False, fm.get("steal")))
     lines.append(f"M{xl + W} {yf:.0f}H{xr}")
     if champ_box and fm["winner"] not in (None, BYE):
         ch = pchars.get(fm["winner"].lower())
@@ -2905,7 +2911,42 @@ def bracket_html(t, rounds=None, final_title="Final", champ_box=True):
             f'{svg}{"".join(heads)}{"".join(boxes)}</div></div>')
 
 
-def de_player(p, w, win, pchars, bye=False):
+def de_assign_steals(t, de):
+    """Pone en cada llave de la doble eliminación la carta que robó el ganador (modalidad Robo de cartas). Los robos
+    de cada pareja van en orden: el 1.º a su primer cruce, el 2.º al siguiente, y solo si coincide quién ganó."""
+    by_pair = {}
+    for x in sorted(t.get("steals") or [], key=lambda x: (x["ts"], x["id"])):
+        by_pair.setdefault(frozenset((x["winner"].lower(), x["loser"].lower())), []).append(x)
+    played = [m for rnd in de["wb"] + de["lb"] + [de["gf"]] for m in rnd
+              if m.get("winner") not in (None, BYE) and BYE not in (m["a"], m["b"]) and None not in (m["a"], m["b"])]
+    ptr, found = {}, False
+    for m in sorted(played, key=lambda m: m.get("meet", 0)):
+        m.pop("steal", None)
+        key = frozenset((m["a"].lower(), m["b"].lower()))
+        lst, j = by_pair.get(key, []), ptr.get(key, 0)
+        if j < len(lst) and lst[j]["winner"].lower() == m["winner"].lower():
+            m["steal"] = lst[j]["card"]
+            ptr[key] = j + 1
+            found = True
+    return found
+
+
+def steal_thumb(cid):
+    """Miniatura de la carta robada en la llave; al tocarla se ve en grande."""
+    urls = [u.format(int(cid)) for u in PIC_URLS]
+    name = html.escape("Robó «" + card_label(cid) + "»")
+    return (f'<img class="stl" src="{urls[0]}" alt="" title="{name}" data-n="{name}" loading="lazy" onclick="cardBig(this)" '
+            f'onerror="if(!this.dataset.k){{this.dataset.k=1;this.src=\'{urls[1]}\';return}}'
+            f'this.onerror=null;this.src=\'{BLANK_GIF}\'">')
+
+
+CARD_BIG_JS = ("<script>function cardBig(i){var d=document.createElement('div');d.className='cbig';"
+               "var g=document.createElement('img');g.src=i.currentSrc||i.src;var p=document.createElement('p');"
+               "p.textContent=i.dataset.n||'';d.appendChild(g);d.appendChild(p);d.onclick=function(){d.remove()};"
+               "document.body.appendChild(d)}</script>")
+
+
+def de_player(p, w, win, pchars, bye=False, card=None):
     if p is None:
         return '<div class="de-p tbd"><span class="nm">Por definir</span></div>'
     if p == BYE:
@@ -2913,8 +2954,9 @@ def de_player(p, w, win, pchars, bye=False):
     cls = " w" if win == p else (" l" if win else "")
     ch = pchars.get(p.lower())
     pic = avatar(ch, "bk-av") if ch else '<span class="bk-av ini">?</span>'
+    stl = steal_thumb(card) if card and win == p else ""
     return (f'<div class="de-p{cls}" title="{html.escape(p + (f" · {ch}" if ch else ""))}">{pic}'
-            f'<span class="nm">{html.escape(p)}</span><b>{"" if bye else w}</b></div>')
+            f'<span class="nm">{html.escape(p)}</span>{stl}<b>{"" if bye else w}</b></div>')
 
 
 def de_cols_html(rounds, pchars):
@@ -2923,8 +2965,9 @@ def de_cols_html(rounds, pchars):
         rnd = [m for m in rnd if not (m["a"] == BYE and m["b"] == BYE)]  # cruces vacíos (por los pases directos)
         if not rnd:
             continue
-        ms = "".join(f'<div class="de-m">{de_player(m["a"], m["wa"], m["winner"], pchars, BYE in (m["a"], m["b"]))}'
-                     f'{de_player(m["b"], m["wb"], m["winner"], pchars, BYE in (m["a"], m["b"]))}</div>' for m in rnd)
+        ms = "".join(f'<div class="de-m">{de_player(m["a"], m["wa"], m["winner"], pchars, BYE in (m["a"], m["b"]), m.get("steal"))}'
+                     f'{de_player(m["b"], m["wb"], m["winner"], pchars, BYE in (m["a"], m["b"]), m.get("steal"))}</div>'
+                     for m in rnd)
         cols.append(f'<div class="de-col"><h4>{html.escape(rnd[0].get("label", ""))}</h4>{ms}</div>')
     return f'<div class="de-cols">{"".join(cols)}</div>'
 
@@ -2935,6 +2978,7 @@ def double_html(t):
         return ""
     pc = t.get("pchars") or {}
     need = t["bo"] // 2 + 1
+    robos = de_assign_steals(t, de)
     final_txt = ("La gran final la juegan el ganador de cada llave; si gana el que viene de la de perdedores, se juega una "
                  "final más (desempate), porque el otro todavía no había perdido ninguna llave." if t.get("gf_reset") else
                  "La gran final (un solo match) la juegan el ganador de cada llave: quien la gana es el campeón.")
@@ -2942,6 +2986,8 @@ def double_html(t):
              f'duelo(s) primero. Nadie queda fuera hasta perder 2 llaves: quien pierde en la llave de ganadores (en '
              f'cualquier ronda, también la semifinal y la final) baja a la llave de perdedores, y quien pierde en la de '
              f'perdedores queda eliminado. {final_txt}</p>',
+             ('<p class="sub">🃏 Junto al ganador de cada llave sale la carta que le robó al que perdió (tócala para '
+              'verla en grande).</p>' + CARD_BIG_JS if robos else ''),
              '<h3>🏅 Llave de ganadores</h3>' + bracket_html(t, de["wb"], "Final de ganadores", False)]
     if de["lb"]:
         parts.append('<h3>🔻 Llave de perdedores</h3>' + de_cols_html(de["lb"], pc))
