@@ -32,8 +32,8 @@ docker run -d --name multirole \
   "$IMAGEN" >/dev/null
 
 echo "3/3 Esperando a que arranque (puede tardar unos minutos mientras baja las cartas)..."
-for i in $(seq 1 120); do
-  if ss -ltn 2>/dev/null | grep -q ':7911 '; then
+for i in $(seq 1 180); do
+  if docker logs multirole 2>&1 | grep -q "Initialization finished successfully"; then
     echo "Listo: el servidor ya tiene reconexión (espera de $ESPERA segundos)."
     exit 0
   fi

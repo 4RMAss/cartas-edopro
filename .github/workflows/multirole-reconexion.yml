@@ -90,9 +90,11 @@ jobs:
             -v /tmp/srv/config.json:/multirole/config.json:ro \
             -v /tmp/srv/replays:/multirole/replays \
             "$IMAGEN"
-          echo "Esperando a que descargue las cartas y abra el puerto 7911..."
+          echo "Esperando a que descargue las cartas y termine de arrancar..."
           for i in $(seq 1 240); do
-            if (echo > /dev/tcp/127.0.0.1/7911) 2>/dev/null; then echo "Listo."; exit 0; fi
+            if docker logs multirole 2>&1 | grep -q "Initialization finished successfully"; then
+              docker logs multirole 2>&1 | tail -5; echo "Listo."; exit 0
+            fi
             if [ "$(docker inspect -f '{{.State.Running}}' multirole)" != "true" ]; then break; fi
             sleep 5
           done
