@@ -75,7 +75,7 @@ PIC_URLS = [URL_BASE[:-len("ranking/")] + "pics/{}.jpg" if URL_BASE.endswith("ra
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.67"
+VERSION = "3.68"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -725,6 +725,8 @@ def init_db():
             ts integer, winner text, loser text, card integer, wchar text, lchar text, unique(tid, mkey))""")
         # robos de correcciones.json («robos») ya guardados: cada uno entra una sola vez (si se quita desde /admin no vuelve)
         con.execute("create table if not exists steal_imports(clave text primary key, ts integer)")
+        # parejas de nombres que jugaron desde la misma conexión y que el admin dijo que no son el mismo jugador
+        con.execute("create table if not exists conn_dismiss(a text, b text, primary key(a, b))")
 
 
 def scan_once():
@@ -2832,7 +2834,7 @@ def duel_line(d, period=None):
                 warns.append(f'<div class="muted" title="{html.escape(", ".join(names))}"><span class="warn">⚠ Cartas ajenas</span> '
                              f'{html.escape(name)} usó cartas que no son de {html.escape(ch or "su personaje")}: '
                              f'{html.escape(shown)}</div>')
-    return f'{a} <b>vs</b> {b} {res}{tour}{how_html}<div class="muted">{meta}</div>{"".join(warns)}'
+    return f'{a} <b>vs</b> {b} {res}{tour}{how_html}<div class="muted">{meta}</div>{reconnect_note(d)}{"".join(warns)}'
 
 
 def tier_badge(t):
@@ -4996,6 +4998,18 @@ def admin_nicks_html(allp):
                   f'{same(a, b)}{same(b, a)}</div>' for a, b in nick_suggestions(allp))
     sug = (f'<p class="sub">Estos nombres se parecen: si son el mismo jugador, elige con qué nombre se ve.</p>{sug}'
            if sug else "")
+    csug = "".join(
+        f'<div class="score"><span><b>{html.escape(p["a"])}</b> y <b>{html.escape(p["b"])}</b> '
+        f'<span class="muted">({p["n"]} duelo{"s" if p["n"] != 1 else ""}, el último el {html.escape(fmt_ts(p["last"]))})'
+        f'</span></span>{same(p["a"], p["b"])}{same(p["b"], p["a"])}'
+        f'<form method="post" action="/admin" style="display:inline"><input type="hidden" name="f" '
+        f'value="{html.escape(p["a"] + "|" + p["b"])}"><button class="r" name="a" value="conn_no">No es el mismo</button>'
+        f'</form></div>' for p in conn_suggestions())
+    if csug:
+        sug += ('<h3 class="th3" id="misma_conexion">Jugaron desde la misma conexión</h3><p class="sub">Estos nombres '
+                'entraron al server desde la misma conexión (el mismo wifi o la misma IP): puede ser el mismo jugador con '
+                'otro nick. Si es él, elige con qué nombre se ve; si no (por ejemplo, dos amigos en la misma casa), pulsa '
+                '«No es el mismo».</p>' + csug)
     return f"""<h2 id="nicks">👥 Nicks de los jugadores</h2>
 <p class="sub">Si un jugador entra con otro nombre, agrégalo aquí: todos sus duelos (también los que ya jugó) cuentan
 para el mismo jugador. En «Se ve como» eliges con cuál de sus nombres aparece en la tabla y en los torneos.</p>
@@ -5382,6 +5396,116 @@ def admin_reconnect_html():
             '<button name="a" value="recon_on">🔌 Activar reconexión</button> '
             '<button class="r" name="a" value="recon_off">Volver al original</button><br>'
             f'{force}</form>{log}')
+
+
+# ---------------------------------------------------------------------
+# Lo que anota el Multirole junto a las repeticiones: las reconexiones de cada duelo y quién jugó
+# desde qué conexión (solo una huella de la IP, no la IP).
+RECONN_FILE = os.path.join(REPLAYS, "reconexiones.jsonl")
+CONN_FILE = os.path.join(REPLAYS, "conexiones.jsonl")
+_JSONL = {}
+
+
+def read_jsonl(path):
+    try:
+        st = os.stat(path)
+    except OSError:
+        return []
+    key = (st.st_mtime, st.st_size)
+    cached = _JSONL.get(path)
+    if cached and cached[0] == key:
+        return cached[1]
+    rows = []
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for ln in fh:
+                try:
+                    row = json.loads(ln)
+                except ValueError:
+                    continue
+                if isinstance(row, dict):
+                    rows.append(row)
+    except OSError:
+        return []
+    _JSONL[path] = (key, rows)
+    return rows
+
+
+RECONN_HOW = {"misma-conexion": "desde la misma conexión", "rival": "desde otra conexión, aceptado por el rival",
+              "sin-respuesta": "desde otra conexión, el rival no respondió", "sin-rival": "desde otra conexión"}
+
+
+def reconnect_note(d):
+    """Texto de las reconexiones de un duelo (vacío si no hubo)."""
+    try:
+        rid = int(str(d.get("file") or "").split(".")[0])
+    except ValueError:
+        return ""
+    recs = [r for r in read_jsonl(RECONN_FILE) if r.get("repeticion") == rid]
+    if not recs:
+        return ""
+    by = {}
+    for r in recs:
+        by.setdefault(str(r.get("jugador") or "?"), []).append(r)
+    parts = []
+    for name, rs in by.items():
+        ok = [r for r in rs if r.get("como") != "rechazado"]
+        bad = len(rs) - len(ok)
+        if ok:
+            hows = list(dict.fromkeys(RECONN_HOW[r["como"]] for r in ok if r.get("como") in RECONN_HOW))
+            txt = f"{name} se reconectó" + (f" {len(ok)} veces" if len(ok) > 1 else "")
+            if all(r.get("entre_duelos") for r in ok):
+                txt += " después de este duelo (mientras armaban el side)"
+            parts.append(txt + (f" ({'; '.join(hows)})" if hows else ""))
+        if bad:
+            parts.append(f"el rival no dejó volver a quien decía ser {name}" + (f" ({bad} veces)" if bad > 1 else ""))
+    return f'<div class="muted">Reconexión: {html.escape("; ".join(parts))}.</div>'
+
+
+def conn_suggestions():
+    """Parejas de jugadores distintos que jugaron desde la misma conexión (posible mismo jugador con otro nick)."""
+    amap = alias_map()
+    seen = {}  # huella -> {jugador en minúsculas: [jugador, duelos, último]}
+    together = set()  # jugaron en el mismo duelo: son personas distintas aunque compartan conexión
+    for row in read_jsonl(CONN_FILE):
+        t = int(row.get("t") or 0)
+        names = []
+        for j in row.get("jugadores") or []:
+            n, red = str(j.get("nombre") or "").strip(), str(j.get("red") or "")
+            if not n or not red:
+                continue
+            c = pname(n, amap)
+            names.append(c.lower())
+            e = seen.setdefault(red, {}).setdefault(c.lower(), [c, 0, 0])
+            e[1] += 1
+            e[2] = max(e[2], t)
+        for i, x in enumerate(names):
+            for y in names[i + 1:]:
+                together.add(tuple(sorted((x, y))))
+    with db_lock, db() as con:
+        dismissed = {(r[0], r[1]) for r in con.execute("select a, b from conn_dismiss")} | together
+    pairs = {}
+    for players in seen.values():
+        items = sorted(players.values(), key=lambda e: -e[1])
+        for i, a in enumerate(items):
+            for b in items[i + 1:]:
+                key = tuple(sorted((a[0].lower(), b[0].lower())))
+                if key in dismissed:
+                    continue
+                p = pairs.setdefault(key, {"a": a[0], "b": b[0], "n": 0, "last": 0})
+                p["n"] += min(a[1], b[1])
+                p["last"] = max(p["last"], a[2], b[2])
+    return sorted(pairs.values(), key=lambda p: -p["last"])
+
+
+def admin_conn_dismiss(f):
+    a, _, b = f.partition("|")
+    if not a or not b:
+        return "⚠ No encontré esos nombres."
+    key = tuple(sorted((a.strip().lower(), b.strip().lower())))
+    with db_lock, db() as con:
+        con.execute("insert or ignore into conn_dismiss(a, b) values(?,?)", key)
+    return f"✅ Listo: «{a}» y «{b}» quedan como jugadores distintos."
 
 
 def known_chars():
@@ -5936,6 +6060,8 @@ class Handler(BaseHTTPRequestHandler):
         elif a == "pj_carta_quitar" and "|" in f:
             ch_, _, cid_ = f.rpartition("|")
             msg, anchor = (admin_del_card(ch_, int(cid_)) if cid_.isdigit() else "⚠ No encontré esa carta."), "#cartas_pj"
+        elif a == "conn_no" and f:
+            msg, anchor = admin_conn_dismiss(f), "#nicks"
         elif a in ("recon_on", "recon_off"):
             msg, anchor = admin_reconnect(a == "recon_on", form), "#reconexion"
         elif a in ("compl_on", "compl_off") and f:
