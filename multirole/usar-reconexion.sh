@@ -29,7 +29,7 @@ encender() {
   img="$1"; shift
   docker rm -f multirole >/dev/null 2>&1 || true
   # shellcheck disable=SC2086
-  docker run -d --name multirole \
+  docker run -d -t --name multirole \
     --restart unless-stopped \
     --network host \
     --ulimit nofile=65536:65536 \
@@ -55,6 +55,7 @@ for i in $(seq 1 180); do
     echo "Listo: el servidor ya tiene reconexión (espera de $ESPERA segundos)."
     exit 0
   fi
+  # (-t: así el Multirole escribe su registro línea por línea y se ve cuándo terminó de arrancar)
   # Si se cae una y otra vez, no sirve: se vuelve al original.
   if [ "$(docker inspect -f '{{.RestartCount}}' multirole 2>/dev/null || echo 0)" -ge 3 ]; then
     volver_al_original

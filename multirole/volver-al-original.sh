@@ -16,7 +16,7 @@ fi
 [ -n "$VOLS" ] || VOLS="-v $DIR/config.json:/multirole/config.json:ro -v $DIR/replays:/multirole/replays"
 docker rm -f multirole >/dev/null 2>&1 || true
 # shellcheck disable=SC2086
-docker run -d --name multirole \
+docker run -d -t --name multirole \
   --restart unless-stopped \
   --network host \
   --ulimit nofile=65536:65536 \
