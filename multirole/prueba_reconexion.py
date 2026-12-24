@@ -157,6 +157,13 @@ class Player:
             self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
         except OSError:
             pass
+        # En Linux, close() no corta la conexión mientras el hilo lector sigue en recv():
+        # shutdown() sí la corta y despierta al lector.
+        try:
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        self.closed.wait(5)
         self.sock.close()
 
     def next(self, timeout=20):

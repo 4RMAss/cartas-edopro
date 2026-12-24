@@ -11,10 +11,42 @@ index a7f265c..244a3db 100644
  	'src/Multirole/Room/State/Sidedecking.cpp',
  	'src/Multirole/Room/State/Waiting.cpp',
 diff --git a/src/Multirole/Room/Client.cpp b/src/Multirole/Room/Client.cpp
-index 6a3146f..aca4575 100644
+index 6a3146f..93ad3ba 100644
 --- a/src/Multirole/Room/Client.cpp
 +++ b/src/Multirole/Room/Client.cpp
-@@ -108,6 +108,10 @@ void Client::SetCurrentDeck(std::unique_ptr<YGOPro::Deck>&& newDeck) noexcept
+@@ -3,6 +3,9 @@
+ #include <boost/asio/bind_executor.hpp>
+ #include <boost/asio/read.hpp>
+ #include <boost/asio/write.hpp>
++#include <netinet/in.h>
++#include <netinet/tcp.h>
++#include <sys/socket.h>
+ 
+ #include "Instance.hpp"
+ #include "../Lobby.hpp"
+@@ -40,6 +43,21 @@ Client::~Client() noexcept
+ 
+ void Client::Start() noexcept
+ {
++	// Reconexión: si al celular se le va la señal no avisa nada; con esto el
++	// servidor revisa la conexión y se da cuenta en unos 40 segundos.
++	{
++		const int fd = socket.native_handle();
++		int on = 1;
++		int idle = 15;
++		int intvl = 5;
++		int cnt = 5;
++		unsigned int userTimeout = 40000U;
++		setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof(on));
++		setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(idle));
++		setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &intvl, sizeof(intvl));
++		setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &cnt, sizeof(cnt));
++		setsockopt(fd, IPPROTO_TCP, TCP_USER_TIMEOUT, &userTimeout, sizeof(userTimeout));
++	}
+ 	auto self = shared_from_this();
+ 	boost::asio::post(strand,
+ 	[this, self]()
+@@ -108,6 +126,10 @@ void Client::SetCurrentDeck(std::unique_ptr<YGOPro::Deck>&& newDeck) noexcept
  
  void Client::Send(const YGOPro::STOCMsg& msg) noexcept
  {
@@ -25,7 +57,7 @@ index 6a3146f..aca4575 100644
  	if(connectionLost || !socket.is_open())
  		return;
  	std::scoped_lock lock(mOutgoing);
-@@ -126,6 +130,50 @@ void Client::Disconnect() noexcept
+@@ -126,6 +148,50 @@ void Client::Disconnect() noexcept
  		disconnecting = true;
  }
  
