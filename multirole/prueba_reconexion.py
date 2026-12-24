@@ -127,6 +127,7 @@ class Player:
         self.closed = threading.Event()
         self.log = []
         self.catching = False
+        self.lock = threading.Lock()
         threading.Thread(target=self._reader, daemon=True).start()
         self.send(CTOS_PLAYER_INFO, bytes(utf16_array(name)))
 
@@ -144,13 +145,15 @@ class Player:
                         break
                     body = buf[2:2 + ln]
                     buf = buf[2 + ln:]
-                    self.q.put((body[0], body[1:]))
+                    if not self._auto(body[0], body[1:]):
+                        self.q.put((body[0], body[1:]))
         except OSError:
             pass
         self.closed.set()
 
     def send(self, t, payload=b""):
-        self.sock.sendall(struct.pack("<HB", len(payload) + 1, t) + payload)
+        with self.lock:
+            self.sock.sendall(struct.pack("<HB", len(payload) + 1, t) + payload)
 
     def drop(self):
         """Corte brusco de la conexión (como cuando se va la señal)."""
@@ -168,19 +171,20 @@ class Player:
         self.sock.close()
 
     def next(self, timeout=20):
-        end = time.time() + timeout
-        while True:
-            t, p = self.q.get(timeout=max(end - time.time(), 0.01))
-            self.log.append((t, p))
-            if t == STOC_CATCHUP and p:
-                self.catching = p[0] == 1
-            # Como EDOPro: la pregunta «¿encadenar algo?» sin cartas para encadenar
-            # se responde sola (no durante la puesta al día, que solo muestra el duelo).
-            if (t == STOC_GAME_MSG and len(p) >= 16 and p[0] == MSG_SELECT_CHAIN
-                    and not self.catching and struct.unpack("<I", p[12:16])[0] == 0):
-                self.respond(-1)
-                continue
-            return t, p
+        t, p = self.q.get(timeout=timeout)
+        self.log.append((t, p))
+        return t, p
+
+    def _auto(self, t, p):
+        """Como EDOPro: la pregunta «¿encadenar algo?» sin cartas para encadenar se
+        responde sola, al momento (no durante la puesta al día, que solo muestra el duelo)."""
+        if t == STOC_CATCHUP and p:
+            self.catching = p[0] == 1
+        if (t == STOC_GAME_MSG and len(p) >= 16 and p[0] == MSG_SELECT_CHAIN
+                and not self.catching and struct.unpack("<I", p[12:16])[0] == 0):
+            self.respond(-1)
+            return True
+        return False
 
     def wait(self, pred, timeout=30, what="mensaje"):
         end = time.time() + timeout
