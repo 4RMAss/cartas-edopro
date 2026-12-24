@@ -126,6 +126,7 @@ class Player:
         self.q = queue.Queue()
         self.closed = threading.Event()
         self.log = []
+        self.catching = False
         threading.Thread(target=self._reader, daemon=True).start()
         self.send(CTOS_PLAYER_INFO, bytes(utf16_array(name)))
 
@@ -167,9 +168,19 @@ class Player:
         self.sock.close()
 
     def next(self, timeout=20):
-        t, p = self.q.get(timeout=timeout)
-        self.log.append((t, p))
-        return t, p
+        end = time.time() + timeout
+        while True:
+            t, p = self.q.get(timeout=max(end - time.time(), 0.01))
+            self.log.append((t, p))
+            if t == STOC_CATCHUP and p:
+                self.catching = p[0] == 1
+            # Como EDOPro: la pregunta «¿encadenar algo?» sin cartas para encadenar
+            # se responde sola (no durante la puesta al día, que solo muestra el duelo).
+            if (t == STOC_GAME_MSG and len(p) >= 16 and p[0] == MSG_SELECT_CHAIN
+                    and not self.catching and struct.unpack("<I", p[12:16])[0] == 0):
+                self.respond(-1)
+                continue
+            return t, p
 
     def wait(self, pred, timeout=30, what="mensaje"):
         end = time.time() + timeout
@@ -366,12 +377,12 @@ def prueba_1(port, carpeta):
     o2 = volver(o.name, port, room_id, deck_o, deck_malo)
     ponerse_al_dia(o2)
     req = esperar_pregunta(o2, 10)
-    check(req == MSG_SELECT_IDLECMD, f"a «{o2.name}» le toca jugar su turno")
+    check(req == MSG_SELECT_IDLECMD, f"a «{o2.name}» le toca jugar su turno (pregunta {req})")
     f.wait_chat("volvió al duelo")
     check(True, f"{f.name} recibe el aviso de que «{o2.name}» volvió")
     pasar_turno(o2)
     req = esperar_pregunta(f)
-    check(req == MSG_SELECT_IDLECMD, f"el duelo sigue normal: vuelve a jugar {f.name}")
+    check(req == MSG_SELECT_IDLECMD, f"el duelo sigue normal: vuelve a jugar {f.name} (pregunta {req})")
     f.send(CTOS_SURRENDER)
     _, p = o2.wait_game({MSG_WIN})
     check(p[2] == WIN_SURRENDERED, "el duelo termina normal (rendición)")
@@ -406,11 +417,11 @@ def prueba_3(port):
     f2 = volver(f.name, port, room_id, deck_f)
     ponerse_al_dia(f2)
     req = esperar_pregunta(f2, 10)
-    check(req == MSG_SELECT_IDLECMD, f"«{f2.name}» sigue con su turno en la conexión nueva")
+    check(req == MSG_SELECT_IDLECMD, f"«{f2.name}» sigue con su turno en la conexión nueva (pregunta {req})")
     check(f.closed.wait(15), "la conexión vieja se cierra")
     pasar_turno(f2)
     req = esperar_pregunta(o)
-    check(req == MSG_SELECT_IDLECMD, f"el duelo sigue: le toca a {o.name}")
+    check(req == MSG_SELECT_IDLECMD, f"el duelo sigue: le toca a {o.name} (pregunta {req})")
     o.send(CTOS_SURRENDER)
     f2.wait_game({MSG_WIN})
     f2.drop()
