@@ -92,7 +92,7 @@ jobs:
             "$IMAGEN"
           echo "Esperando a que descargue las cartas y termine de arrancar..."
           for i in $(seq 1 240); do
-            if docker logs multirole 2>&1 | grep -q "Initialization finished successfully"; then
+            if docker logs multirole 2>&1 | grep -qE "Hosting will use|Initialization finished"; then
               docker logs multirole 2>&1 | tail -5; echo "Listo."; exit 0
             fi
             if [ "$(docker inspect -f '{{.State.Running}}' multirole)" != "true" ]; then break; fi
