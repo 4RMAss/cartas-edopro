@@ -1,0 +1,126 @@
+# Arma el Multirole del servidor "Anime Server by 4RMAss" con la reconexión
+# (multirole/reconexion.patch): si un jugador se cae durante el duelo o mientras arma el
+# side, el duelo no termina; puede volver entrando a la sala con su mismo nombre y su
+# mismo deck. Lo prueba con jugadores simulados (multirole/prueba_reconexion.py) y, si
+# todo sale bien, publica la imagen en la versión "multirole-reconexion" del repositorio,
+# de donde la baja el servidor (multirole/usar-reconexion.sh).
+# El código de Multirole (de DyXel, licencia AGPL-3.0) está en
+# https://github.com/DyXel/Multirole; los cambios están en multirole/reconexion.patch.
+name: Multirole con reconexión
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'multirole/**'
+      - '.github/workflows/multirole-reconexion.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: multirole-reconexion
+  cancel-in-progress: true
+
+env:
+  MULTIROLE_COMMIT: 89b81eb3c5dbe019667911da67bb25628955e947
+  IMAGEN: anime-server-multirole:reconexion
+
+jobs:
+  armar-y-probar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: multirole
+
+      - name: Descargar Multirole y aplicar la reconexión
+        run: |
+          git clone -q https://github.com/DyXel/Multirole.git /tmp/multirole
+          cd /tmp/multirole
+          git checkout -q "$MULTIROLE_COMMIT"
+          git apply "$GITHUB_WORKSPACE/multirole/reconexion.patch"
+          git diff --stat
+
+      - name: Compilar
+        run: docker build -t "$IMAGEN" /tmp/multirole
+
+      - name: Encender un servidor de prueba
+        run: |
+          mkdir -p /tmp/srv/replays
+          cat > /tmp/srv/config.json <<'EOF'
+          {
+            "concurrencyHint": -1,
+            "lobbyListingPort": 7922,
+            "lobbyMaxConnections": 16,
+            "roomHostingPort": 7911,
+            "repos": [
+              { "name": "scripts",   "remote": "https://github.com/ProjectIgnis/CardScripts", "path": "./sync/scripts/",   "webhookPort": 34343, "webhookToken": "prueba1" },
+              { "name": "databases", "remote": "https://github.com/ProjectIgnis/BabelCDB",    "path": "./sync/databases/", "webhookPort": 62672, "webhookToken": "prueba2" },
+              { "name": "banlists",  "remote": "https://github.com/ProjectIgnis/LFLists",     "path": "./sync/banlists/",  "webhookPort": 49382, "webhookToken": "prueba3" },
+              { "name": "cartas",    "remote": "https://github.com/${{ github.repository }}", "path": "./sync/cartas/",    "webhookPort": 43633, "webhookToken": "prueba4" }
+            ],
+            "banlistProvider": { "observedRepos": ["banlists", "cartas"], "fileRegex": ".*\\.lflist\\.conf" },
+            "coreProvider": { "observedRepos": ["cartas"], "fileRegex": ".*libocgcore\\.so", "tmpPath": "./tmp/", "coreType": "hornet", "loadPerRoom": true },
+            "dataProvider":   { "observedRepos": ["databases", "cartas"], "fileRegex": ".*\\.cdb" },
+            "scriptProvider": { "observedRepos": ["scripts", "cartas"],   "fileRegex": ".*\\.lua" },
+            "logHandler": {
+              "serviceSinks": {
+                "gitRepo": { "type": "stdout", "properties": {} }, "multirole": { "type": "stdout", "properties": {} },
+                "banlistProvider": { "type": "stdout", "properties": {} }, "coreProvider": { "type": "stdout", "properties": {} },
+                "dataProvider": { "type": "stdout", "properties": {} }, "logHandler": { "type": "stdout", "properties": {} },
+                "replayManager": { "type": "stdout", "properties": {} }, "scriptProvider": { "type": "stdout", "properties": {} },
+                "other": { "type": "stdout", "properties": {} }
+              },
+              "ecSinks": {
+                "core": { "type": "stderr", "properties": {} }, "official": { "type": "stderr", "properties": {} },
+                "speed": { "type": "stderr", "properties": {} }, "rush": { "type": "stderr", "properties": {} },
+                "other": { "type": "stderr", "properties": {} }
+              },
+              "roomLogging": { "enabled": false, "path": "./room-logs/" }
+            },
+            "replayManager": { "save": true, "path": "./replays/" }
+          }
+          EOF
+          docker run -d --name multirole --network host \
+            --ulimit nofile=65536:65536 \
+            -e RECONEXION_SEGUNDOS=30 \
+            -v /tmp/srv/config.json:/multirole/config.json:ro \
+            -v /tmp/srv/replays:/multirole/replays \
+            "$IMAGEN"
+          echo "Esperando a que descargue las cartas y abra el puerto 7911..."
+          for i in $(seq 1 240); do
+            if (echo > /dev/tcp/127.0.0.1/7911) 2>/dev/null; then echo "Listo."; exit 0; fi
+            if [ "$(docker inspect -f '{{.State.Running}}' multirole)" != "true" ]; then break; fi
+            sleep 5
+          done
+          docker logs --tail 80 multirole
+          echo "El servidor de prueba no arrancó."
+          exit 1
+
+      - name: Probar la reconexión con jugadores simulados
+        run: |
+          sleep 5
+          python3 multirole/prueba_reconexion.py --puerto 7911 \
+            --repeticiones /tmp/srv/replays --espera 30
+
+      - name: Registro del servidor de prueba
+        if: always()
+        run: docker logs --tail 150 multirole 2>&1 || true
+
+      - name: Publicar la imagen para el servidor
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          docker save "$IMAGEN" | gzip -9 > multirole-reconexion.tar.gz
+          ls -lh multirole-reconexion.tar.gz
+          if ! gh release view multirole-reconexion -R "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release create multirole-reconexion -R "${{ github.repository }}" \
+              --title "Multirole con reconexión" \
+              --notes "Multirole (https://github.com/DyXel/Multirole, AGPL-3.0) con la reconexión del servidor Anime Server by 4RMAss. Los cambios están en multirole/reconexion.patch. Se instala en el servidor con multirole/usar-reconexion.sh."
+          fi
+          gh release upload multirole-reconexion multirole-reconexion.tar.gz \
+            -R "${{ github.repository }}" --clobber

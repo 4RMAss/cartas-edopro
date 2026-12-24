@@ -1,0 +1,821 @@
+diff --git a/meson.build b/meson.build
+index a7f265c..244a3db 100644
+--- a/meson.build
++++ b/meson.build
+@@ -64,6 +64,7 @@ multirole_src_files = files([
+ 	'src/Multirole/Room/State/Closing.cpp',
+ 	'src/Multirole/Room/State/Dueling.cpp',
+ 	'src/Multirole/Room/State/Rematching.cpp',
++	'src/Multirole/Room/State/Reconnect.cpp',
+ 	'src/Multirole/Room/State/RockPaperScissor.cpp',
+ 	'src/Multirole/Room/State/Sidedecking.cpp',
+ 	'src/Multirole/Room/State/Waiting.cpp',
+diff --git a/src/Multirole/Room/Client.cpp b/src/Multirole/Room/Client.cpp
+index 6a3146f..aca4575 100644
+--- a/src/Multirole/Room/Client.cpp
++++ b/src/Multirole/Room/Client.cpp
+@@ -108,6 +108,10 @@ void Client::SetCurrentDeck(std::unique_ptr<YGOPro::Deck>&& newDeck) noexcept
+ 
+ void Client::Send(const YGOPro::STOCMsg& msg) noexcept
+ {
++	// Reconexión: grabar los mensajes del duelo (aunque esté desconectado).
++	if(recordingDuel && !recordingPaused && msg.Length() >= 4U &&
++	   msg.Data()[2U] == static_cast<uint8_t>(YGOPro::STOCMsg::MsgType::GAME_MSG))
++		duelCache.push_back(msg);
+ 	if(connectionLost || !socket.is_open())
+ 		return;
+ 	std::scoped_lock lock(mOutgoing);
+@@ -126,6 +130,50 @@ void Client::Disconnect() noexcept
+ 		disconnecting = true;
+ }
+ 
++void Client::StartDuelCache() noexcept
++{
++	duelCache.clear();
++	recordingDuel = true;
++	recordingPaused = false;
++}
++
++void Client::StopDuelCache() noexcept
++{
++	recordingDuel = false;
++	recordingPaused = false;
++	duelCache.clear();
++}
++
++const std::deque<YGOPro::STOCMsg>& Client::DuelCache() const noexcept
++{
++	return duelCache;
++}
++
++void Client::PauseDuelCache(bool paused) noexcept
++{
++	recordingPaused = paused;
++}
++
++void Client::TakeSeatFrom(Client& old) noexcept
++{
++	position = old.position;
++	ready = old.ready;
++	originalDeck = std::move(old.originalDeck);
++	currentDeck = std::move(old.currentDeck);
++	recordingDuel = old.recordingDuel;
++	recordingPaused = false;
++	duelCache = std::move(old.duelCache);
++	old.recordingDuel = false;
++	old.duelCache.clear();
++	old.position = POSITION_SPECTATOR;
++	old.ready = false;
++}
++
++bool Client::ConnectionLost() const noexcept
++{
++	return connectionLost;
++}
++
+ void Client::DoReadHeader() noexcept
+ {
+ 	auto buffer = boost::asio::buffer(incoming.Data(), YGOPro::CTOSMsg::HEADER_LENGTH);
+diff --git a/src/Multirole/Room/Client.hpp b/src/Multirole/Room/Client.hpp
+index 4faebe7..0ac78f6 100644
+--- a/src/Multirole/Room/Client.hpp
++++ b/src/Multirole/Room/Client.hpp
+@@ -1,5 +1,6 @@
+ #ifndef ROOM_CLIENT_HPP
+ #define ROOM_CLIENT_HPP
++#include <deque>
+ #include <utility>
+ #include <queue>
+ #include <mutex>
+@@ -57,6 +58,21 @@ public:
+ 	// sets a flag if there are messages in the queue to disconnect
+ 	// upon finishing writes.
+ 	void Disconnect() noexcept;
++
++	/*** Reconexión (Anime Server by 4RMAss) ***/
++	// Mientras se graba, se guardan todos los mensajes del duelo (GAME_MSG)
++	// que se le mandan a este jugador, aunque esté desconectado, para
++	// ponerlo al día si vuelve.
++	void StartDuelCache() noexcept;
++	void StopDuelCache() noexcept;
++	const std::deque<YGOPro::STOCMsg>& DuelCache() const noexcept;
++	// Pausa la grabación (para reenviar lo grabado sin duplicarlo).
++	void PauseDuelCache(bool paused) noexcept;
++	// Toma el puesto de otro cliente (el mismo jugador que se desconectó):
++	// su posición, si estaba listo, sus decks y lo grabado del duelo.
++	void TakeSeatFrom(Client& old) noexcept;
++	// Si la conexión de este cliente se cortó.
++	bool ConnectionLost() const noexcept;
+ private:
+ 	Lobby& lobby;
+ 	std::shared_ptr<Instance> room;
+@@ -70,6 +86,9 @@ private:
+ 	bool ready;
+ 	std::unique_ptr<YGOPro::Deck> originalDeck;
+ 	std::unique_ptr<YGOPro::Deck> currentDeck;
++	bool recordingDuel{false};
++	bool recordingPaused{false};
++	std::deque<YGOPro::STOCMsg> duelCache;
+ 
+ 	// Message data
+ 	YGOPro::CTOSMsg incoming;
+diff --git a/src/Multirole/Room/Context.hpp b/src/Multirole/Room/Context.hpp
+index e66fe3b..36b61dd 100644
+--- a/src/Multirole/Room/Context.hpp
++++ b/src/Multirole/Room/Context.hpp
+@@ -83,6 +83,12 @@ public:
+ 	StateOpt operator()(State::Dueling& s, const Event::Response& e) noexcept;
+ 	StateOpt operator()(State::Dueling& s, const Event::Surrender& e) noexcept;
+ 	StateOpt operator()(State::Dueling& s, const Event::TimerExpired& e) noexcept;
++	// Reconexión (Anime Server by 4RMAss), en State/Reconnect.cpp
++	StateOpt operator()(State::Dueling& s, const Event::UpdateDeck& e) noexcept;
++	StateOpt operator()(State::Dueling& s, const Event::Ready& e) noexcept;
++	StateOpt operator()(State::Dueling& s, const Event::ReconnectTimeout& e) noexcept;
++	StateOpt operator()(State::Sidedecking& s, const Event::Ready& e) noexcept;
++	StateOpt operator()(State::Sidedecking& s, const Event::ReconnectTimeout& e) noexcept;
+ 	// State/Rematching.cpp
+ 	StateOpt operator()(State::Rematching&) noexcept;
+ 	StateOpt operator()(State::Rematching&, const Event::ConnectionLost& e) noexcept;
+@@ -95,9 +101,9 @@ public:
+ 	StateOpt operator()(State::RockPaperScissor&, const Event::Join& e) noexcept;
+ 	// State/Sidedecking.cpp
+ 	StateOpt operator()(State::Sidedecking&) noexcept;
+-	StateOpt operator()(State::Sidedecking&, const Event::ConnectionLost& e) noexcept;
++	StateOpt operator()(State::Sidedecking& s, const Event::ConnectionLost& e) noexcept;
+ 	StateOpt operator()(State::Sidedecking& s, const Event::UpdateDeck& e) noexcept;
+-	StateOpt operator()(State::Sidedecking&, const Event::Join& e) noexcept;
++	StateOpt operator()(State::Sidedecking& s, const Event::Join& e) noexcept;
+ 	// State/Waiting.cpp
+ 	StateOpt operator()(State::Waiting&, const Event::Close&) noexcept;
+ 	StateOpt operator()(State::Waiting& s, const Event::ConnectionLost& e) noexcept;
+@@ -150,6 +156,15 @@ private:
+ 	mutable std::shared_mutex mDuelists;
+ 	std::set<Client*> spectators;
+ 
++	/*** Reconexión (Anime Server by 4RMAss) ***/
++	// Puestos cuyo jugador se desconectó y al que se espera: se guarda el
++	// cliente viejo (con su deck y lo grabado del duelo) hasta que vuelva o
++	// se acabe el tiempo.
++	std::map<Client::PosType, std::shared_ptr<Client>> awaiting;
++	// Clientes que entraron con el nombre de un jugador del duelo y que
++	// tienen que mandar su mismo deck para volver a su puesto.
++	std::map<Client*, Client::PosType> pendingReconnect;
++
+ 	// Additional data used by room states.
+ 	int duelsHad{};
+ 	uint8_t isTeam1GoingFirst{};
+@@ -191,11 +206,37 @@ private:
+ 	// Check if a given deck is valid on the current room options.
+ 	std::unique_ptr<YGOPro::STOCMsg> CheckDeck(const YGOPro::Deck& deck) const noexcept;
+ 
++	/*** Reconexión (Anime Server by 4RMAss), en State/Reconnect.cpp ***/
++	// Si el cliente es un jugador cuyo puesto está esperando que vuelva.
++	bool IsAwaitingReconnect(const Client& client) const noexcept;
++	// Empieza a esperar a un jugador que se desconectó (avisa al resto y
++	// arranca el temporizador). Devuelve false si no es un jugador del duelo.
++	bool BeginAwaitReconnect(Client& client) noexcept;
++	// Si quien entra tiene el nombre de un jugador del duelo, lo deja en la
++	// pantalla de la sala para que mande su deck. Devuelve false si no.
++	bool TryStartReconnect(Client& client) noexcept;
++	// Comprueba el deck de quien quiere volver. Si es el mismo, le pasa el
++	// puesto (y devuelve el cliente viejo, que se suelta al salir); si no,
++	// le avisa y devuelve nullptr.
++	std::shared_ptr<Client> TryCompleteReconnect(const Event::UpdateDeck& e) noexcept;
++	// Respuesta a «No listo» de quien está intentando volver.
++	void HandlePendingReady(const Event::Ready& e) noexcept;
++	// Saca a los que estaban intentando volver (el duelo o match terminó).
++	void DropPendingReconnects() noexcept;
++	// Deja de esperar a todos (al cerrar la sala).
++	void ReleaseAwaiting() noexcept;
++	// Pone al día a quien volvió durante el duelo.
++	void ResyncDueling(State::Dueling& s, Client& client, bool timerPaused) noexcept;
++	// Arranca el tiempo del jugador que tiene que responder (si la sala
++	// tiene límite de tiempo) y avisa a todos.
++	void StartReplierTimer(State::Dueling& s) noexcept;
++
+ 	/*** STATE SPECIFIC FUNCTIONS ***/
+ 	// State/Dueling.cpp
+ 	Client& GetCurrentTeamClient(State::Dueling& s, uint8_t team) noexcept;
+ 	std::optional<DuelFinishReason> Process(State::Dueling& s) noexcept;
+ 	StateVariant Finish(State::Dueling& s, const DuelFinishReason& dfr) noexcept;
++	StateVariant FinishDuel(State::Dueling& s, const DuelFinishReason& dfr) noexcept;
+ 	static const YGOPro::STOCMsg& SaveToSpectatorCache(
+ 		State::Dueling& s,
+ 		YGOPro::STOCMsg&& msg) noexcept;
+diff --git a/src/Multirole/Room/Event.hpp b/src/Multirole/Room/Event.hpp
+index 7c0629d..2db5c1f 100644
+--- a/src/Multirole/Room/Event.hpp
++++ b/src/Multirole/Room/Event.hpp
+@@ -44,6 +44,14 @@ struct Join
+ 	Client& client;
+ };
+ 
++// Reconexión (Anime Server by 4RMAss): se acabó el tiempo para que vuelva el
++// jugador del puesto {team, slot} que se desconectó.
++struct ReconnectTimeout
++{
++	uint8_t team;
++	uint8_t slot;
++};
++
+ struct Ready
+ {
+ 	Client& client;
+@@ -109,6 +117,7 @@ using EventVariant = std::variant<
+ 	Event::Close,
+ 	Event::ConnectionLost,
+ 	Event::Join,
++	Event::ReconnectTimeout,
+ 	Event::Ready,
+ 	Event::Rematch,
+ 	Event::Response,
+diff --git a/src/Multirole/Room/State/Closing.cpp b/src/Multirole/Room/State/Closing.cpp
+index b0b8c51..c1c847e 100644
+--- a/src/Multirole/Room/State/Closing.cpp
++++ b/src/Multirole/Room/State/Closing.cpp
+@@ -14,6 +14,9 @@ StateOpt Context::operator()(State::Closing& /*unused*/) noexcept
+ 	for(const auto& c : spectators)
+ 		c->Disconnect();
+ 	spectators.clear();
++	// Reconexión: ya no se espera a nadie.
++	DropPendingReconnects();
++	ReleaseAwaiting();
+ 	return std::nullopt;
+ }
+ 
+diff --git a/src/Multirole/Room/State/Dueling.cpp b/src/Multirole/Room/State/Dueling.cpp
+index e16af6d..c732762 100644
+--- a/src/Multirole/Room/State/Dueling.cpp
++++ b/src/Multirole/Room/State/Dueling.cpp
+@@ -41,6 +41,9 @@ constexpr auto CORE_EXC_REASON = Context::DuelFinishReason
+ StateOpt Context::operator()(State::Dueling& s) noexcept
+ {
+ 	using namespace YGOPro;
++	// Reconexión: se graba lo que recibe cada jugador para ponerlo al día.
++	for(const auto& kv : duelists)
++		kv.second->StartDuelCache();
+ 	const auto duelSeed = svc.coreProvider.GenSeed();
+ 	// Enable extra rules for the duel.
+ 	// These are controlled simply by adding custom cards
+@@ -237,19 +240,34 @@ StateOpt Context::operator()(State::Dueling& s) noexcept
+ 
+ StateOpt Context::operator()(State::Dueling& s, const Event::ConnectionLost& e) noexcept
+ {
+-	using Reason = DuelFinishReason::Reason;
++	// Reconexión: quien intentaba volver y se fue.
++	if(pendingReconnect.erase(&e.client) != 0U)
++		return std::nullopt;
+ 	const auto p = e.client.Position();
+ 	if(p == Client::POSITION_SPECTATOR)
+ 	{
+ 		spectators.erase(&e.client);
+ 		return std::nullopt;
+ 	}
+-	uint8_t winner = 1U - p.first;
+-	return Finish(s, DuelFinishReason{Reason::REASON_CONNECTION_LOST, winner});
++	// Reconexión: el duelo no termina; se espera a que el jugador vuelva,
++	// con su tiempo de turno en pausa si le tocaba responder.
++	const bool hadTimer = (s.replier == &e.client) && !IsAwaitingReconnect(e.client);
++	if(BeginAwaitReconnect(e.client) && hadTimer && hostInfo.timeLimitInSeconds != 0U)
++	{
++		using namespace std::chrono;
++		const uint8_t team = p.first;
++		auto delta = tagg.Expiry(team) - system_clock::now();
++		s.timeRemaining[team] = duration_cast<milliseconds>(ceil<seconds>(delta));
++		tagg.Cancel(team);
++	}
++	return std::nullopt;
+ }
+ 
+ StateOpt Context::operator()(State::Dueling& s, const Event::Join& e) noexcept
+ {
++	// Reconexión: alguien que entra con el nombre de un jugador del duelo.
++	if(TryStartReconnect(e.client))
++		return std::nullopt;
+ 	SetupAsSpectator(e.client);
+ 	e.client.Send(MakeDuelStart());
+ 	e.client.Send(MakeCatchUp(true));
+@@ -500,7 +518,9 @@ std::optional<Context::DuelFinishReason> Context::Process(State::Dueling& s) noe
+ 		if(DoesMessageRequireAnswer(msgType))
+ 		{
+ 			SendToAllExcept(*s.replier, MakeGameMsg({MSG_WAITING}));
+-			if(hostInfo.timeLimitInSeconds != 0U)
++			// Reconexión: si quien tiene que responder está desconectado, su
++			// tiempo no corre hasta que vuelva.
++			if(hostInfo.timeLimitInSeconds != 0U && !IsAwaitingReconnect(*s.replier))
+ 			{
+ 				using namespace std::chrono;
+ 				uint8_t team = GetSwappedTeam(GetMessageReceivingTeam(msg));
+@@ -546,6 +566,24 @@ std::optional<Context::DuelFinishReason> Context::Process(State::Dueling& s) noe
+ }
+ 
+ StateVariant Context::Finish(State::Dueling& s, const DuelFinishReason& dfr) noexcept
++{
++	for(const auto& kv : duelists)
++		kv.second->StopDuelCache();
++	auto next = FinishDuel(s, dfr);
++	// Reconexión: sin el jugador que se desconectó no se puede jugar la
++	// revancha, así que la sala se cierra.
++	if(std::holds_alternative<State::Rematching>(next) && !awaiting.empty())
++	{
++		SendToAll(MakeDuelEnd());
++		next = State::Closing{};
++	}
++	// Entre duelos de un match todavía se puede volver (al armar el side).
++	if(!std::holds_alternative<State::Sidedecking>(next))
++		DropPendingReconnects();
++	return next;
++}
++
++StateVariant Context::FinishDuel(State::Dueling& s, const DuelFinishReason& dfr) noexcept
+ {
+ 	using Reason = DuelFinishReason::Reason;
+ 	if(dfr.reason != Reason::REASON_CORE_CRASHED)
+diff --git a/src/Multirole/Room/State/Reconnect.cpp b/src/Multirole/Room/State/Reconnect.cpp
+new file mode 100644
+index 0000000..42795a0
+--- /dev/null
++++ b/src/Multirole/Room/State/Reconnect.cpp
+@@ -0,0 +1,334 @@
++// Reconexión — Anime Server by 4RMAss
++//
++// Si un jugador se desconecta durante el duelo (o mientras arma el side entre
++// duelos de un match), el duelo no se termina: se le espera unos minutos con su
++// tiempo de turno en pausa. Para volver tiene que entrar a la misma sala con su
++// mismo nombre, elegir el mismo deck con el que estaba jugando (Main, Extra y
++// Side: se comparan todas sus cartas juntas) y pulsar «Listo». Entonces vuelve a
++// su puesto y se le pone al día con todo lo que pasó en el duelo. Si no vuelve a
++// tiempo, pierde por desconexión, como antes.
++#include "../Context.hpp"
++
++#include <cstdlib>
++
++#include <fmt/format.h>
++
++#include "../TimerAggregator.hpp"
++#include "../../YGOPro/Constants.hpp"
++#include "../../YGOPro/CoreUtils.hpp"
++#include "../../YGOPro/Deck.hpp"
++
++namespace Ignis::Multirole::Room
++{
++
++namespace
++{
++
++// Tiempo que se espera a que vuelva un jugador que se desconectó: 3 minutos,
++// o los segundos de la variable de entorno RECONEXION_SEGUNDOS (de 10 a 3600).
++std::chrono::seconds ReconnectWindow() noexcept
++{
++	static const auto window = []()
++	{
++		long n = 0;
++		if(const char* v = std::getenv("RECONEXION_SEGUNDOS"); v != nullptr)
++			n = std::strtol(v, nullptr, 10);
++		if(n < 10 || n > 3600)
++			n = 180;
++		return std::chrono::seconds(n);
++	}();
++	return window;
++}
++
++// El tiempo de espera en palabras («3 minutos», «90 segundos»).
++std::string ReconnectWindowText()
++{
++	const auto n = ReconnectWindow().count();
++	if(n % 60 == 0)
++		return fmt::format("{} {}", n / 60, (n == 60) ? "minuto" : "minutos");
++	return fmt::format("{} segundos", n);
++}
++
++// Igual que en Dueling.cpp: margen que se suma al tiempo de cada jugador.
++constexpr auto TIME_GRACE_PERIOD = std::chrono::seconds(5);
++
++} // namespace
++
++bool Context::IsAwaitingReconnect(const Client& client) const noexcept
++{
++	const auto it = awaiting.find(client.Position());
++	return it != awaiting.end() && it->second.get() == &client;
++}
++
++bool Context::BeginAwaitReconnect(Client& client) noexcept
++{
++	const auto p = client.Position();
++	if(p == Client::POSITION_SPECTATOR)
++		return false;
++	const auto it = duelists.find(p);
++	if(it == duelists.end() || it->second != &client)
++		return false;
++	if(awaiting.count(p) != 0U)
++		return true;
++	awaiting.emplace(p, client.shared_from_this());
++	tagg.ReconnectExpiresAfter(p.first, p.second, ReconnectWindow());
++	SendToAllExcept(client, MakeChat(CHAT_MSG_TYPE_INFO, fmt::format(
++		"«{}» se desconectó. Tiene {} para volver: tiene que entrar a esta "
++		"sala con su mismo nombre y su mismo deck.", client.Name(),
++		ReconnectWindowText())));
++	return true;
++}
++
++bool Context::TryStartReconnect(Client& client) noexcept
++{
++	// Puesto con el mismo nombre (primero los que están esperando que vuelvan).
++	std::optional<Client::PosType> seat;
++	for(const auto& kv : duelists)
++	{
++		if(kv.second->Name() != client.Name())
++			continue;
++		if(awaiting.count(kv.first) != 0U)
++		{
++			seat = kv.first;
++			break;
++		}
++		if(!seat)
++			seat = kv.first;
++	}
++	if(!seat)
++		return false;
++	pendingReconnect.emplace(&client, *seat);
++	// Se le muestra la sala en su puesto, sin estar listo, para que elija su
++	// deck y pulse «Listo» (EDOPro manda entonces el deck).
++	client.Send(joinMsg);
++	client.SetPosition(*seat);
++	client.Send(MakeTypeChange(client, false));
++	for(const auto& kv : duelists)
++	{
++		client.Send(MakePlayerEnter(*kv.second));
++		if(kv.first == *seat)
++			client.Send(MakePlayerChange(client, PCHANGE_TYPE_NOT_READY));
++		else
++			client.Send(MakePlayerChange(*kv.second));
++	}
++	client.SetPosition(Client::POSITION_SPECTATOR);
++	client.Send(MakeChat(CHAT_MSG_TYPE_INFO,
++		"Para volver al duelo, elige el mismo deck con el que estabas "
++		"jugando y pulsa «Listo»."));
++	return true;
++}
++
++std::shared_ptr<Client> Context::TryCompleteReconnect(const Event::UpdateDeck& e) noexcept
++{
++	const auto pit = pendingReconnect.find(&e.client);
++	if(pit == pendingReconnect.end())
++		return nullptr;
++	const auto seat = pit->second;
++	const auto dit = duelists.find(seat);
++	if(dit == duelists.end())
++	{
++		pendingReconnect.erase(pit);
++		return nullptr;
++	}
++	Client& old = *dit->second;
++	const auto* ogDeck = old.OriginalDeck();
++	const auto deck = LoadDeck(e.main, e.side);
++	if(ogDeck == nullptr || deck->GetCodeMap() != ogDeck->GetCodeMap())
++	{
++		// EDOPro ya lo marcó como listo: se le deja en «listo» para que pueda
++		// pulsar «No listo», cambiar de deck y volver a intentarlo.
++		e.client.SetPosition(seat);
++		e.client.Send(MakePlayerChange(e.client, PCHANGE_TYPE_READY));
++		e.client.SetPosition(Client::POSITION_SPECTATOR);
++		e.client.Send(MakeChat(CHAT_MSG_TYPE_ERROR,
++			"Ese deck no es el mismo con el que estabas jugando este duelo. "
++			"Pulsa «No listo», elige tu deck y pulsa «Listo» otra vez."));
++		return nullptr;
++	}
++	// Es el mismo jugador: vuelve a su puesto.
++	pendingReconnect.erase(pit);
++	std::shared_ptr<Client> keep = old.shared_from_this();
++	awaiting.erase(seat);
++	tagg.ReconnectCancel(seat.first, seat.second);
++	e.client.TakeSeatFrom(old);
++	{
++		std::scoped_lock lock(mDuelists);
++		duelists[seat] = &e.client;
++	}
++	// Si la conexión vieja seguía abierta (por ejemplo, el celular perdió la
++	// señal y el servidor todavía no se dio cuenta), se cierra.
++	if(!old.ConnectionLost())
++	{
++		old.Send(MakeChat(CHAT_MSG_TYPE_ERROR,
++			"Volviste a entrar a este duelo desde otra conexión."));
++		old.Disconnect();
++	}
++	// Los demás que intentaban volver a ese mismo puesto se van.
++	for(auto it = pendingReconnect.begin(); it != pendingReconnect.end();)
++	{
++		if(it->second != seat)
++		{
++			++it;
++			continue;
++		}
++		it->first->Send(MakeChat(CHAT_MSG_TYPE_ERROR,
++			"Ese jugador ya volvió al duelo."));
++		it->first->Disconnect();
++		it = pendingReconnect.erase(it);
++	}
++	SendToAllExcept(e.client, MakeChat(CHAT_MSG_TYPE_INFO, fmt::format(
++		"«{}» volvió al duelo.", e.client.Name())));
++	return keep;
++}
++
++void Context::HandlePendingReady(const Event::Ready& e) noexcept
++{
++	const auto pit = pendingReconnect.find(&e.client);
++	if(pit == pendingReconnect.end() || e.value)
++		return;
++	e.client.SetPosition(pit->second);
++	e.client.Send(MakePlayerChange(e.client, PCHANGE_TYPE_NOT_READY));
++	e.client.SetPosition(Client::POSITION_SPECTATOR);
++}
++
++void Context::DropPendingReconnects() noexcept
++{
++	for(const auto& kv : pendingReconnect)
++	{
++		kv.first->Send(MakeChat(CHAT_MSG_TYPE_ERROR,
++			"El duelo terminó: ya no se puede volver a él."));
++		kv.first->Disconnect();
++	}
++	pendingReconnect.clear();
++}
++
++void Context::ReleaseAwaiting() noexcept
++{
++	for(const auto& kv : awaiting)
++		tagg.ReconnectCancel(kv.first.first, kv.first.second);
++	awaiting.clear();
++}
++
++void Context::StartReplierTimer(State::Dueling& s) noexcept
++{
++	if(hostInfo.timeLimitInSeconds == 0U || s.replier == nullptr ||
++	   IsAwaitingReconnect(*s.replier))
++		return;
++	using namespace std::chrono;
++	const uint8_t team = s.replier->Position().first;
++	const auto tr = duration_cast<seconds>(s.timeRemaining[team]);
++	const auto atr = tr - TIME_GRACE_PERIOD;
++	const auto ticks = uint16_t(std::max(atr.count(), {}));
++	tagg.ExpiresAfter(team, tr);
++	SendToAll(MakeTimeLimit(GetSwappedTeam(team), ticks));
++}
++
++void Context::ResyncDueling(State::Dueling& s, Client& client, bool timerPaused) noexcept
++{
++	using namespace YGOPro::CoreUtils;
++	client.Send(MakeDuelStart());
++	client.Send(MakeCatchUp(true));
++	client.PauseDuelCache(true);
++	for(const auto& msg : client.DuelCache())
++	{
++		// Las preguntas ya respondidas no se repiten (EDOPro las mostraría).
++		if(msg.Length() >= 4U)
++		{
++			const uint8_t msgType = msg.Data()[3U];
++			if(msgType == MSG_WAITING || DoesMessageRequireAnswer(msgType))
++				continue;
++		}
++		client.Send(msg);
++	}
++	client.PauseDuelCache(false);
++	client.Send(MakeCatchUp(false));
++	// Muestra cuánto tiempo le queda a quien tiene que responder.
++	auto SendTimeLeft = [&]()
++	{
++		if(hostInfo.timeLimitInSeconds == 0U || s.replier == nullptr ||
++		   IsAwaitingReconnect(*s.replier))
++			return;
++		using namespace std::chrono;
++		const uint8_t team = s.replier->Position().first;
++		const auto left = duration_cast<seconds>(
++			tagg.Expiry(team) - system_clock::now()) - TIME_GRACE_PERIOD;
++		client.Send(MakeTimeLimit(GetSwappedTeam(team),
++			uint16_t(std::max(left.count(), {}))));
++	};
++	if(s.replier == &client)
++	{
++		// Le toca responder: se le repite la pregunta y sigue su tiempo
++		// (que estaba en pausa mientras estuvo desconectado).
++		if(!s.lastHint.empty())
++			client.Send(MakeGameMsg(s.lastHint));
++		client.Send(MakeGameMsg(s.lastRequest));
++		if(timerPaused)
++			StartReplierTimer(s);
++		else
++			SendTimeLeft();
++	}
++	else if(s.replier != nullptr)
++	{
++		client.Send(MakeGameMsg({MSG_WAITING}));
++		SendTimeLeft();
++	}
++}
++
++/*** Durante el duelo ***/
++
++StateOpt Context::operator()(State::Dueling& s, const Event::UpdateDeck& e) noexcept
++{
++	const auto pit = pendingReconnect.find(&e.client);
++	if(pit == pendingReconnect.end())
++		return std::nullopt;
++	// Si el puesto estaba esperando (desconectado), su tiempo estaba en pausa.
++	const auto dit = duelists.find(pit->second);
++	const bool timerPaused = dit != duelists.end() && IsAwaitingReconnect(*dit->second);
++	const auto old = TryCompleteReconnect(e);
++	if(!old)
++		return std::nullopt;
++	if(s.replier == old.get())
++		s.replier = &e.client;
++	ResyncDueling(s, e.client, timerPaused);
++	return std::nullopt;
++}
++
++StateOpt Context::operator()(State::Dueling& /*unused*/, const Event::Ready& e) noexcept
++{
++	HandlePendingReady(e);
++	return std::nullopt;
++}
++
++StateOpt Context::operator()(State::Dueling& s, const Event::ReconnectTimeout& e) noexcept
++{
++	const Client::PosType p{e.team, e.slot};
++	if(awaiting.count(p) == 0U)
++		return std::nullopt;
++	// NOTE: el cliente viejo se suelta al cerrar la sala (State::Closing).
++	using Reason = DuelFinishReason::Reason;
++	return Finish(s, DuelFinishReason{Reason::REASON_CONNECTION_LOST,
++		static_cast<uint8_t>(1U - p.first)});
++}
++
++/*** Mientras se arma el side entre duelos ***/
++
++StateOpt Context::operator()(State::Sidedecking& /*unused*/, const Event::Ready& e) noexcept
++{
++	HandlePendingReady(e);
++	return std::nullopt;
++}
++
++StateOpt Context::operator()(State::Sidedecking& /*unused*/, const Event::ReconnectTimeout& e) noexcept
++{
++	const Client::PosType p{e.team, e.slot};
++	if(awaiting.count(p) == 0U)
++		return std::nullopt;
++	// Igual que cuando alguien se desconectaba mientras armaba el side.
++	SendToAll(MakeDuelStart());
++	uint8_t winner = 1U - GetSwappedTeam(p.first);
++	SendToAll(MakeGameMsg({MSG_WIN, winner, WIN_REASON_CONNECTION_LOST}));
++	SendToAll(MakeDuelEnd());
++	return State::Closing{};
++}
++
++} // namespace Ignis::Multirole::Room
+diff --git a/src/Multirole/Room/State/Sidedecking.cpp b/src/Multirole/Room/State/Sidedecking.cpp
+index 1ab60dc..466308e 100644
+--- a/src/Multirole/Room/State/Sidedecking.cpp
++++ b/src/Multirole/Room/State/Sidedecking.cpp
+@@ -19,21 +19,26 @@ StateOpt Context::operator()(State::Sidedecking& /*unused*/) noexcept
+ 
+ StateOpt Context::operator()(State::Sidedecking& /*unused*/, const Event::ConnectionLost& e) noexcept
+ {
++	// Reconexión: quien intentaba volver y se fue.
++	if(pendingReconnect.erase(&e.client) != 0U)
++		return std::nullopt;
+ 	const auto p = e.client.Position();
+ 	if(p == Client::POSITION_SPECTATOR)
+ 	{
+ 		spectators.erase(&e.client);
+ 		return std::nullopt;
+ 	}
+-	SendToAll(MakeDuelStart());
+-	uint8_t winner = 1U - GetSwappedTeam(p.first);
+-	SendToAll(MakeGameMsg({MSG_WIN, winner, WIN_REASON_CONNECTION_LOST}));
+-	SendToAll(MakeDuelEnd());
+-	return State::Closing{};
++	// Reconexión: se espera a que vuelva (si no vuelve a tiempo, pierde; ver
++	// State/Reconnect.cpp).
++	BeginAwaitReconnect(e.client);
++	return std::nullopt;
+ }
+ 
+ StateOpt Context::operator()(State::Sidedecking& /*unused*/, const Event::Join& e) noexcept
+ {
++	// Reconexión: alguien que entra con el nombre de un jugador del match.
++	if(TryStartReconnect(e.client))
++		return std::nullopt;
+ 	SetupAsSpectator(e.client);
+ 	e.client.Send(MakeDuelStart());
+ 	e.client.Send(MakeSidedeckWait());
+@@ -42,6 +47,33 @@ StateOpt Context::operator()(State::Sidedecking& /*unused*/, const Event::Join&
+ 
+ StateOpt Context::operator()(State::Sidedecking& s, const Event::UpdateDeck& e) noexcept
+ {
++	// Reconexión: quien vuelve manda su deck para comprobar que es él.
++	if(pendingReconnect.count(&e.client) != 0U)
++	{
++		const auto old = TryCompleteReconnect(e);
++		if(!old)
++			return std::nullopt;
++		if(s.turnChooser == old.get())
++			s.turnChooser = &e.client;
++		const bool sided = s.sidedecked.erase(old.get()) != 0U;
++		e.client.Send(MakeDuelStart());
++		if(sided)
++		{
++			s.sidedecked.insert(&e.client);
++			e.client.Send(MakeSidedeckWait());
++		}
++		else
++		{
++			e.client.Send(MakeAskSidedeck());
++		}
++		if(s.sidedecked.size() == duelists.size() && awaiting.empty())
++		{
++			DropPendingReconnects();
++			SendToSpectators(MakeDuelStart());
++			return State::ChoosingTurn{s.turnChooser};
++		}
++		return std::nullopt;
++	}
+ 	if(e.client.Position() == Client::POSITION_SPECTATOR)
+ 		return std::nullopt;
+ 	if(s.sidedecked.count(&e.client) == 0U)
+@@ -111,8 +143,11 @@ StateOpt Context::operator()(State::Sidedecking& s, const Event::UpdateDeck& e)
+ 		e.client.SetCurrentDeck(std::move(sideDeck));
+ 		s.sidedecked.insert(&e.client);
+ 		e.client.Send(MakeDuelStart());
+-		if(s.sidedecked.size() == duelists.size())
++		// Reconexión: no se empieza el siguiente duelo mientras se espera a
++		// alguien que se desconectó.
++		if(s.sidedecked.size() == duelists.size() && awaiting.empty())
+ 		{
++			DropPendingReconnects();
+ 			SendToSpectators(MakeDuelStart());
+ 			return State::ChoosingTurn{s.turnChooser};
+ 		}
+diff --git a/src/Multirole/Room/TimerAggregator.cpp b/src/Multirole/Room/TimerAggregator.cpp
+index 15731cb..70a304b 100644
+--- a/src/Multirole/Room/TimerAggregator.cpp
++++ b/src/Multirole/Room/TimerAggregator.cpp
+@@ -10,7 +10,11 @@ namespace Ignis::Multirole::Room
+ TimerAggregator::TimerAggregator(Instance& room) :
+ 	room(room),
+ 	strand(room.Strand()),
+-	timers({AsioTimer(strand.context()), AsioTimer(strand.context())})
++	timers({AsioTimer(strand.context()), AsioTimer(strand.context())}),
++	reconnectTimers({
++		AsioTimer(strand.context()), AsioTimer(strand.context()),
++		AsioTimer(strand.context()), AsioTimer(strand.context()),
++		AsioTimer(strand.context()), AsioTimer(strand.context())})
+ {}
+ 
+ void TimerAggregator::Cancel(uint8_t team)
+@@ -37,5 +41,26 @@ AsioTimer::time_point TimerAggregator::Expiry(uint8_t team) const
+ 	return timers[team].expiry();
+ }
+ 
++void TimerAggregator::ReconnectExpiresAfter(uint8_t team, uint8_t slot, const AsioTimer::duration& expiryTime)
++{
++	const std::size_t i = (team * 3U) + slot;
++	if(team > 1U || slot > 2U)
++		return;
++	reconnectTimers[i].expires_after(expiryTime);
++	reconnectTimers[i].async_wait(boost::asio::bind_executor(strand,
++	[team, slot, room = room.shared_from_this()](boost::system::error_code ec)
++	{
++		if(!ec)
++			room->Dispatch(Event::ReconnectTimeout{team, slot});
++	}));
++}
++
++void TimerAggregator::ReconnectCancel(uint8_t team, uint8_t slot)
++{
++	if(team > 1U || slot > 2U)
++		return;
++	reconnectTimers[(team * 3U) + slot].cancel();
++}
++
+ 
+ } // Ignis::Multirole::Room
+diff --git a/src/Multirole/Room/TimerAggregator.hpp b/src/Multirole/Room/TimerAggregator.hpp
+index 9106d63..aee8ffa 100644
+--- a/src/Multirole/Room/TimerAggregator.hpp
++++ b/src/Multirole/Room/TimerAggregator.hpp
+@@ -27,10 +27,16 @@ public:
+ 
+ 	// Gets one timer's expiry time as an absolute time.
+ 	AsioTimer::time_point Expiry(uint8_t team) const;
++
++	// Reconexión (Anime Server by 4RMAss): temporizador de espera de un
++	// puesto {team, slot} cuyo jugador se desconectó.
++	void ReconnectExpiresAfter(uint8_t team, uint8_t slot, const AsioTimer::duration& expiryTime);
++	void ReconnectCancel(uint8_t team, uint8_t slot);
+ private:
+ 	Instance& room;
+ 	boost::asio::io_context::strand& strand;
+ 	std::array<AsioTimer, 2U> timers;
++	std::array<AsioTimer, 6U> reconnectTimers;
+ };
+ 
+ } // Ignis::Multirole::Room
