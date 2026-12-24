@@ -3,8 +3,10 @@
 # Uso (en el servidor):  curl -fsSL https://raw.githubusercontent.com/4RMAss/cartas-edopro/main/multirole/usar-reconexion.sh | sudo sh
 # Para cambiar el tiempo de espera (en segundos, de 10 a 3600; si no, 3 minutos):
 #   curl -fsSL .../usar-reconexion.sh | sudo RECONEXION_SEGUNDOS=240 sh
+# También se puede activar desde la página del ranking (Administrar → Herramientas).
 set -e
 IMAGEN=anime-server-multirole:reconexion
+ORIGINAL=dyxel/multirole:latest
 URL=https://github.com/4RMAss/cartas-edopro/releases/download/multirole-reconexion/multirole-reconexion.tar.gz
 DIR=/opt/multirole
 ESPERA="${RECONEXION_SEGUNDOS:-180}"
@@ -21,21 +23,41 @@ if docker inspect multirole >/dev/null 2>&1; then
   VOLS=$(docker inspect -f '{{range .Mounts}}-v {{.Source}}:{{.Destination}}{{if not .RW}}:ro{{end}} {{end}}' multirole)
 fi
 [ -n "$VOLS" ] || VOLS="-v $DIR/config.json:/multirole/config.json:ro -v $DIR/replays:/multirole/replays"
-docker rm -f multirole >/dev/null 2>&1 || true
-# shellcheck disable=SC2086
-docker run -d --name multirole \
-  --restart unless-stopped \
-  --network host \
-  --ulimit nofile=65536:65536 \
-  -e RECONEXION_SEGUNDOS="$ESPERA" \
-  $VOLS \
-  "$IMAGEN" >/dev/null
+
+encender() {
+  # $1 = imagen; el resto, opciones extra
+  img="$1"; shift
+  docker rm -f multirole >/dev/null 2>&1 || true
+  # shellcheck disable=SC2086
+  docker run -d --name multirole \
+    --restart unless-stopped \
+    --network host \
+    --ulimit nofile=65536:65536 \
+    "$@" \
+    $VOLS \
+    "$img" >/dev/null
+}
+
+volver_al_original() {
+  echo "No arrancó bien: vuelvo a poner el Multirole original para que el servidor siga funcionando."
+  docker logs --tail 20 multirole 2>&1 || true
+  docker pull -q "$ORIGINAL" >/dev/null 2>&1 || true
+  encender "$ORIGINAL" || true
+  echo "El servidor quedó con el Multirole original (sin reconexión)."
+  exit 1
+}
+
+encender "$IMAGEN" -e RECONEXION_SEGUNDOS="$ESPERA" || volver_al_original
 
 echo "3/3 Esperando a que arranque (puede tardar unos minutos mientras baja las cartas)..."
 for i in $(seq 1 180); do
   if docker logs multirole 2>&1 | grep -qE "Hosting will use|Initialization finished"; then
     echo "Listo: el servidor ya tiene reconexión (espera de $ESPERA segundos)."
     exit 0
+  fi
+  # Si se cae una y otra vez, no sirve: se vuelve al original.
+  if [ "$(docker inspect -f '{{.RestartCount}}' multirole 2>/dev/null || echo 0)" -ge 3 ]; then
+    volver_al_original
   fi
   sleep 5
 done

@@ -27,6 +27,7 @@ import re
 import shutil
 import sqlite3
 import struct
+import subprocess
 import sys
 import threading
 import time
@@ -74,7 +75,7 @@ PIC_URLS = [URL_BASE[:-len("ranking/")] + "pics/{}.jpg" if URL_BASE.endswith("ra
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.65"
+VERSION = "3.66"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -5260,6 +5261,123 @@ def admin_addons_html():
             'salas que se creen desde ese momento; puedes volver a activarlo cuando quieras.</p>' + "".join(rows))
 
 
+# ---------------------------------------------------------------------
+# Reconexión del Multirole: se activa o se quita desde /admin (sin entrar por SSH).
+MR_SCRIPTS = ((URL_BASE[:-len("ranking/")] if URL_BASE.endswith("ranking/")
+               else "https://raw.githubusercontent.com/4RMAss/cartas-edopro/main/") + "multirole/")
+RECON_IMAGE = "anime-server-multirole:reconexion"
+RECON_UNIT = "anime-reconexion"
+RECON_LOG = os.path.join(os.path.dirname(SELF_PATH), "reconexion.log")
+RECON_MINUTES = (2, 3, 5, 10)
+
+
+def run_cmd(args, timeout=15):
+    try:
+        r = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+        return r.returncode, (r.stdout or "") + (r.stderr or "")
+    except Exception as exc:  # docker o systemctl no están, o tardan demasiado
+        return -1, str(exc)
+
+
+def recon_status():
+    code, out = run_cmd(["docker", "inspect", "-f",
+                         "{{.Config.Image}}|{{.State.Running}}|{{range .Config.Env}}{{.}};{{end}}", "multirole"])
+    image, running, env = (out.strip().split("|", 2) + ["", "", ""])[:3] if code == 0 else ("", "", "")
+    secs = next((e.split("=", 1)[1] for e in env.split(";") if e.startswith("RECONEXION_SEGUNDOS=")), "")
+    busy = run_cmd(["systemctl", "is-active", RECON_UNIT])[1].strip() in ("active", "activating")
+    try:
+        log = open(RECON_LOG, encoding="utf-8", errors="replace").read()[-3000:]
+    except OSError:
+        log = ""
+    return {"found": code == 0, "active": image == RECON_IMAGE, "running": running == "true",
+            "secs": int(secs) if secs.isdigit() else 180, "busy": busy, "log": log}
+
+
+def lobby_room_count():
+    """Cuántas salas hay abiertas ahora (esperando o en duelo); None si no se pudo ver."""
+    try:
+        with urllib.request.urlopen(LOBBY_URL, timeout=5) as r:
+            data = json.loads(r.read().decode("utf-8", "replace"))
+        return len(data.get("rooms") or [])
+    except Exception:
+        return None
+
+
+def admin_reconnect(turn_on, form):
+    st = recon_status()
+    if st["busy"]:
+        return "⚠ El servidor ya se está cambiando: espera unos minutos a que termine."
+    if not st["found"]:
+        return "⚠ No encontré el Multirole del servidor (el contenedor «multirole»)."
+    try:
+        minutes = int((form.get("min") or ["3"])[0])
+    except ValueError:
+        minutes = 3
+    minutes = minutes if minutes in RECON_MINUTES else 3
+    if turn_on and st["active"] and st["running"] and st["secs"] == minutes * 60:
+        return f"✅ La reconexión ya está activada (espera de {minutes} minutos)."
+    if not turn_on and not st["active"]:
+        return "✅ El servidor ya está con el Multirole original (sin reconexión)."
+    rooms = lobby_room_count()
+    if rooms and not (form.get("forzar") or [""])[0]:
+        return (f"⚠ Ahora hay {rooms} sala{'s' if rooms != 1 else ''} abierta{'s' if rooms != 1 else ''} en el servidor. "
+                "Espera a que terminen (si cambias ahora, se cortan), o marca «Hacerlo igual».")
+    script = "usar-reconexion.sh" if turn_on else "volver-al-original.sh"
+    path = os.path.join(os.path.dirname(SELF_PATH), script)
+    try:
+        open(path, "wb").write(fetch(MR_SCRIPTS + script))
+    except Exception as exc:
+        return f"⚠ No pude descargar {script} de tu GitHub: {exc}"
+    try:
+        open(RECON_LOG, "w").write(time.strftime("%d/%m %H:%M") + (" Activando la reconexión\n" if turn_on
+                                                                  else " Volviendo al Multirole original\n"))
+    except OSError:
+        pass
+    cmd = f'sh "{path}" >> "{RECON_LOG}" 2>&1'
+    env = f"RECONEXION_SEGUNDOS={minutes * 60}"
+    # Se lanza fuera del servicio del ranking: así sigue aunque el ranking se reinicie.
+    code, out = run_cmd(["systemd-run", "--unit", RECON_UNIT, "--collect", "--quiet", "--setenv", env,
+                         "/bin/sh", "-c", cmd])
+    if code != 0:
+        try:
+            subprocess.Popen(["/bin/sh", "-c", cmd], env=dict(os.environ, RECONEXION_SEGUNDOS=str(minutes * 60)),
+                             start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception as exc:
+            return f"⚠ No pude empezar el cambio: {exc} {out}"
+    return ("✅ Empezó el cambio. El servidor estará apagado unos minutos mientras vuelve a bajar las cartas. "
+            "Abajo puedes ver cómo va (recarga la página).")
+
+
+def admin_reconnect_html():
+    st = recon_status()
+    if not st["found"]:
+        state = "⚠ No encontré el Multirole del servidor."
+    elif st["busy"]:
+        state = "⏳ Cambiando el servidor… (recarga la página en un rato)"
+    elif st["active"]:
+        m = st["secs"] // 60 if st["secs"] % 60 == 0 else round(st["secs"] / 60, 1)
+        state = f"✅ Reconexión activada: el que se desconecta tiene {m} minutos para volver."
+    else:
+        state = "⛔ Sin reconexión (Multirole original)."
+    if st["found"] and not st["running"] and not st["busy"]:
+        state += " ⚠ El Multirole está apagado."
+    cur = st["secs"] // 60 if st["active"] else 3
+    opts = "".join(f'<option value="{m}"{" selected" if m == cur else ""}>{m} minutos</option>' for m in RECON_MINUTES)
+    force = ('<label class="muted"><input type="checkbox" name="forzar" value="1"> Hacerlo igual aunque haya salas '
+             'abiertas (se cortan)</label>')
+    log = (f'<details{" open" if st["busy"] else ""}><summary>Último cambio</summary><pre style="white-space:pre-wrap;'
+           f'font-size:.8rem">{html.escape(st["log"])}</pre></details>' if st["log"] else "")
+    return (f'<h2 id="reconexion">🔌 Reconexión en los duelos</h2><p class="sub">Si alguien se desconecta en pleno duelo, '
+            'el duelo no se termina: puede volver entrando a la misma sala con su mismo nombre, eligiendo su mismo deck '
+            'y pulsando «Listo». Si no vuelve a tiempo, pierde por desconexión. Queda activada aunque cierres esta página. '
+            'Al cambiar, los duelos en curso se cortan y el servidor tarda unos minutos en volver.</p>'
+            f'<p><b>{state}</b></p>'
+            f'<form method="post" action="/admin"><select name="min">{opts}</select> '
+            '<button name="a" value="recon_on">🔌 Activar reconexión</button> '
+            '<button class="r" name="a" value="recon_off">Volver al original</button><br>'
+            f'{force}</form>{log}')
+
+
 def known_chars():
     """Personajes que se pueden elegir en /admin: los que el ranking reconoce y los de la página de decks."""
     with CHAR.lock:
@@ -5495,6 +5613,7 @@ en la pestaña «↩ Anulados», desde donde los puedes restaurar.</p>
 <section class="adm-sec" id="sec-personajes">{admin_chars_html()}</section>
 <section class="adm-sec" id="sec-efectos">{admin_addons_html()}</section>
 <section class="adm-sec" id="sec-herramientas"><h2>🧰 Herramientas</h2>
+{admin_reconnect_html()}
 <p><a class="dl" href="/creador">🎴 Creador de cartas manga</a></p>
 <p><a href="/admin/respaldo">⬇ Descargar copia de seguridad de los resultados</a>
 <span class="muted">(guárdala en tu PC o en Drive; si algún día se pierde el servidor, con ella se recupera todo)</span></p></section>
@@ -5811,6 +5930,8 @@ class Handler(BaseHTTPRequestHandler):
         elif a == "pj_carta_quitar" and "|" in f:
             ch_, _, cid_ = f.rpartition("|")
             msg, anchor = (admin_del_card(ch_, int(cid_)) if cid_.isdigit() else "⚠ No encontré esa carta."), "#cartas_pj"
+        elif a in ("recon_on", "recon_off"):
+            msg, anchor = admin_reconnect(a == "recon_on", form), "#reconexion"
         elif a in ("compl_on", "compl_off") and f:
             msg, anchor = admin_addon(f, a == "compl_on"), "#efectos"
         elif a == "torneo_duelo" and f:
