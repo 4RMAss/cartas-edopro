@@ -75,7 +75,7 @@ PIC_URLS = [URL_BASE[:-len("ranking/")] + "pics/{}.jpg" if URL_BASE.endswith("ra
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.66"
+VERSION = "3.67"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -5367,6 +5367,12 @@ def admin_reconnect_html():
              'abiertas (se cortan)</label>')
     log = (f'<details{" open" if st["busy"] else ""}><summary>Último cambio</summary><pre style="white-space:pre-wrap;'
            f'font-size:.8rem">{html.escape(st["log"])}</pre></details>' if st["log"] else "")
+    # Lo último que hizo el Multirole (para ver si sigue bajando las cartas o si falló algo).
+    code, mlog = run_cmd(["docker", "logs", "--tail", "25", "multirole"])
+    mlog = "\n".join(re.sub(r"^\[[0-9-]+ ([0-9:]+)\.[0-9?]+\] ", r"\1 ", ln) for ln in mlog.strip().splitlines()[-25:])
+    if mlog:
+        log += (f'<details><summary>Registro del Multirole (lo último que hizo)</summary><pre style="white-space:pre-wrap;'
+                f'font-size:.75rem">{html.escape(mlog)}</pre></details>')
     return (f'<h2 id="reconexion">🔌 Reconexión en los duelos</h2><p class="sub">Si alguien se desconecta en pleno duelo, '
             'el duelo no se termina: puede volver entrando a la misma sala con su mismo nombre, eligiendo su mismo deck '
             'y pulsando «Listo». Si no vuelve a tiempo, pierde por desconexión. Queda activada aunque cierres esta página. '
