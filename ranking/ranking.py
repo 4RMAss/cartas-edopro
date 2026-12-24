@@ -75,7 +75,7 @@ PIC_URLS = [URL_BASE[:-len("ranking/")] + "pics/{}.jpg" if URL_BASE.endswith("ra
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.68"
+VERSION = "3.69"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -5295,15 +5295,19 @@ def run_cmd(args, timeout=15):
 
 def recon_status():
     code, out = run_cmd(["docker", "inspect", "-f",
-                         "{{.Config.Image}}|{{.State.Running}}|{{range .Config.Env}}{{.}};{{end}}", "multirole"])
-    image, running, env = (out.strip().split("|", 2) + ["", "", ""])[:3] if code == 0 else ("", "", "")
+                         "{{.Created}}|{{.Config.Image}}|{{.State.Running}}|{{range .Config.Env}}{{.}};{{end}}", "multirole"])
+    created, image, running, env = (out.strip().split("|", 3) + ["", "", "", ""])[:4] if code == 0 else ("", "", "", "")
+    try:  # cuándo se instaló (hora de Perú)
+        since = (datetime.fromisoformat(created[:19]).replace(tzinfo=timezone.utc) - timedelta(hours=5)).strftime("%d/%m %H:%M")
+    except ValueError:
+        since = ""
     secs = next((e.split("=", 1)[1] for e in env.split(";") if e.startswith("RECONEXION_SEGUNDOS=")), "")
     busy = run_cmd(["systemctl", "is-active", RECON_UNIT])[1].strip() in ("active", "activating")
     try:
         log = open(RECON_LOG, encoding="utf-8", errors="replace").read()[-3000:]
     except OSError:
         log = ""
-    return {"found": code == 0, "active": image == RECON_IMAGE, "running": running == "true",
+    return {"found": code == 0, "active": image == RECON_IMAGE, "running": running == "true", "since": since,
             "secs": int(secs) if secs.isdigit() else 180, "busy": busy, "log": log}
 
 
@@ -5328,8 +5332,6 @@ def admin_reconnect(turn_on, form):
     except ValueError:
         minutes = 3
     minutes = minutes if minutes in RECON_MINUTES else 3
-    if turn_on and st["active"] and st["running"] and st["secs"] == minutes * 60:
-        return f"✅ La reconexión ya está activada (espera de {minutes} minutos)."
     if not turn_on and not st["active"]:
         return "✅ El servidor ya está con el Multirole original (sin reconexión)."
     rooms = lobby_room_count()
@@ -5371,6 +5373,8 @@ def admin_reconnect_html():
     elif st["active"]:
         m = st["secs"] // 60 if st["secs"] % 60 == 0 else round(st["secs"] / 60, 1)
         state = f"✅ Reconexión activada: el que se desconecta tiene {m} minutos para volver."
+        if st["since"]:
+            state += f' <span class="muted">(instalada el {html.escape(st["since"])})</span>'
     else:
         state = "⛔ Sin reconexión (Multirole original)."
     if st["found"] and not st["running"] and not st["busy"]:
@@ -5393,7 +5397,8 @@ def admin_reconnect_html():
             'Al cambiar, los duelos en curso se cortan y el servidor tarda unos minutos en volver.</p>'
             f'<p><b>{state}</b></p>'
             f'<form method="post" action="/admin"><select name="min">{opts}</select> '
-            '<button name="a" value="recon_on">🔌 Activar reconexión</button> '
+            + ('<button name="a" value="recon_on">🔄 Instalar la última versión</button> ' if st["active"] else
+               '<button name="a" value="recon_on">🔌 Activar reconexión</button> ') +
             '<button class="r" name="a" value="recon_off">Volver al original</button><br>'
             f'{force}</form>{log}')
 
