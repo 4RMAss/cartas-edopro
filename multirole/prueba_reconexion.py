@@ -484,6 +484,7 @@ def prueba_5(port):
     o2.wait_game({MSG_WIN})
     f.drop()
     o2.drop()
+    return o.name
 
 
 def prueba_6(port, confirmar):
@@ -511,6 +512,7 @@ def prueba_6(port, confirmar):
     o3.wait_game({MSG_WIN})
     f.drop()
     o3.drop()
+    return o.name
 
 
 def leer_jsonl(carpeta, nombre):
@@ -521,7 +523,7 @@ def leer_jsonl(carpeta, nombre):
         return None
 
 
-def prueba_7(carpeta):
+def prueba_7(carpeta, quien5, quien6):
     print("\n7) Lo que se anota para la página del ranking", flush=True)
     if not carpeta:
         check(True, "(sin carpeta de repeticiones: no se revisa)")
@@ -529,7 +531,7 @@ def prueba_7(carpeta):
     rec = leer_jsonl(carpeta, "reconexiones.jsonl")
     check(rec is not None, "se crea reconexiones.jsonl")
     como = {(r["jugador"], r["como"]) for r in rec}
-    for esperado in (("Juan", "rival"), ("Leo", "rechazado"), ("Leo", "sin-respuesta")):
+    for esperado in ((quien5, "rival"), (quien6, "rechazado"), (quien6, "sin-respuesta")):
         quien = next((r for r in rec if (r["jugador"], r["como"]) == esperado), None)
         check(quien is not None and quien.get("repeticion", 0) > 0,
               f"anota la reconexión de «{esperado[0]}» ({esperado[1]}) con su duelo")
@@ -556,9 +558,9 @@ def main():
         prueba_2(args.puerto, args.espera)
         prueba_3(args.puerto)
         prueba_4(args.puerto)
-        prueba_5(args.puerto)
-        prueba_6(args.puerto, args.confirmar)
-        prueba_7(args.repeticiones)
+        quien5 = prueba_5(args.puerto)
+        quien6 = prueba_6(args.puerto, args.confirmar)
+        prueba_7(args.repeticiones, quien5, quien6)
     except (Falla, queue.Empty, OSError) as exc:
         print(f"\n✗ FALLÓ: {exc}", flush=True)
         return 1
