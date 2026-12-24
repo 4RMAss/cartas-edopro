@@ -84,9 +84,10 @@ jobs:
             "replayManager": { "save": true, "path": "./replays/" }
           }
           EOF
-          docker run -d --name multirole --network host \
+          docker run -d -t --name multirole --network host \
             --ulimit nofile=65536:65536 \
             -e RECONEXION_SEGUNDOS=30 \
+            -e RECONEXION_CONFIRMAR_SEGUNDOS=5 \
             -v /tmp/srv/config.json:/multirole/config.json:ro \
             -v /tmp/srv/replays:/multirole/replays \
             "$IMAGEN"
@@ -106,7 +107,7 @@ jobs:
         run: |
           sleep 5
           python3 multirole/prueba_reconexion.py --puerto 7911 \
-            --repeticiones /tmp/srv/replays --espera 30
+            --repeticiones /tmp/srv/replays --espera 30 --confirmar 5
 
       - name: Registro del servidor de prueba
         if: always()

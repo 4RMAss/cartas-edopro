@@ -152,10 +152,19 @@ index 4faebe7..0ac78f6 100644
  	// Message data
  	YGOPro::CTOSMsg incoming;
 diff --git a/src/Multirole/Room/Context.hpp b/src/Multirole/Room/Context.hpp
-index e66fe3b..36b61dd 100644
+index e66fe3b..5485dcf 100644
 --- a/src/Multirole/Room/Context.hpp
 +++ b/src/Multirole/Room/Context.hpp
-@@ -83,6 +83,12 @@ public:
+@@ -3,6 +3,8 @@
+ #include <map>
+ #include <set>
+ #include <shared_mutex>
++#include <type_traits>
++#include <vector>
+ 
+ #include "DuelistData.hpp"
+ #include "Event.hpp"
+@@ -83,6 +85,14 @@ public:
  	StateOpt operator()(State::Dueling& s, const Event::Response& e) noexcept;
  	StateOpt operator()(State::Dueling& s, const Event::Surrender& e) noexcept;
  	StateOpt operator()(State::Dueling& s, const Event::TimerExpired& e) noexcept;
@@ -163,12 +172,14 @@ index e66fe3b..36b61dd 100644
 +	StateOpt operator()(State::Dueling& s, const Event::UpdateDeck& e) noexcept;
 +	StateOpt operator()(State::Dueling& s, const Event::Ready& e) noexcept;
 +	StateOpt operator()(State::Dueling& s, const Event::ReconnectTimeout& e) noexcept;
++	StateOpt operator()(State::Dueling& s, const Event::ReconnectApproval& e) noexcept;
 +	StateOpt operator()(State::Sidedecking& s, const Event::Ready& e) noexcept;
 +	StateOpt operator()(State::Sidedecking& s, const Event::ReconnectTimeout& e) noexcept;
++	StateOpt operator()(State::Sidedecking& s, const Event::ReconnectApproval& e) noexcept;
  	// State/Rematching.cpp
  	StateOpt operator()(State::Rematching&) noexcept;
  	StateOpt operator()(State::Rematching&, const Event::ConnectionLost& e) noexcept;
-@@ -95,9 +101,9 @@ public:
+@@ -95,9 +105,9 @@ public:
  	StateOpt operator()(State::RockPaperScissor&, const Event::Join& e) noexcept;
  	// State/Sidedecking.cpp
  	StateOpt operator()(State::Sidedecking&) noexcept;
@@ -180,7 +191,27 @@ index e66fe3b..36b61dd 100644
  	// State/Waiting.cpp
  	StateOpt operator()(State::Waiting&, const Event::Close&) noexcept;
  	StateOpt operator()(State::Waiting& s, const Event::ConnectionLost& e) noexcept;
-@@ -150,6 +156,15 @@ private:
+@@ -110,11 +120,16 @@ public:
+ 	StateOpt operator()(State::Waiting&, const Event::UpdateDeck& e) noexcept;
+ 
+ 	// Chat handling is the same for all states.
+-	template<typename State>
+-	inline StateOpt operator()(State&, const Event::Chat& e) noexcept
++	template<typename S>
++	inline StateOpt operator()(S& s, const Event::Chat& e) noexcept
+ 	{
+ 		MakeAndSendChat(e.client, e.msg);
+-		return std::nullopt;
++		// Reconexión: el rival responde «si» o «no» a quien vuelve desde
++		// otra conexión.
++		if constexpr(std::is_same_v<S, State::Dueling> || std::is_same_v<S, State::Sidedecking>)
++			return ReconnectChat(s, e);
++		else
++			return std::nullopt;
+ 	}
+ 
+ 	// Ignore rest of state entries.
+@@ -150,6 +165,27 @@ private:
  	mutable std::shared_mutex mDuelists;
  	std::set<Client*> spectators;
  
@@ -192,11 +223,23 @@ index e66fe3b..36b61dd 100644
 +	// Clientes que entraron con el nombre de un jugador del duelo y que
 +	// tienen que mandar su mismo deck para volver a su puesto.
 +	std::map<Client*, Client::PosType> pendingReconnect;
++	// Quien vuelve desde otra conexión (otra IP) espera a que su rival lo
++	// confirme (o a que pasen unos segundos sin respuesta): puesto -> quién y
++	// con qué deck.
++	struct PendingApproval
++	{
++		Client* client;
++		std::vector<uint32_t> main;
++		std::vector<uint32_t> side;
++	};
++	std::map<Client::PosType, PendingApproval> approvals;
++	// Repetición del último duelo empezado (para anotar las reconexiones).
++	uint64_t lastReplayId{};
 +
  	// Additional data used by room states.
  	int duelsHad{};
  	uint8_t isTeam1GoingFirst{};
-@@ -191,11 +206,37 @@ private:
+@@ -191,11 +227,82 @@ private:
  	// Check if a given deck is valid on the current room options.
  	std::unique_ptr<YGOPro::STOCMsg> CheckDeck(const YGOPro::Deck& deck) const noexcept;
  
@@ -212,7 +255,52 @@ index e66fe3b..36b61dd 100644
 +	// Comprueba el deck de quien quiere volver. Si es el mismo, le pasa el
 +	// puesto (y devuelve el cliente viejo, que se suelta al salir); si no,
 +	// le avisa y devuelve nullptr.
-+	std::shared_ptr<Client> TryCompleteReconnect(const Event::UpdateDeck& e) noexcept;
++	// Cómo se dejó volver a alguien (se anota para la página del ranking).
++	enum class ReconnectHow
++	{
++		CHECK,      // todavía hay que ver si viene de la misma conexión
++		SAME_IP,    // vino de la misma conexión
++		RIVAL_OK,   // el rival escribió «si»
++		NO_ANSWER,  // el rival no respondió a tiempo
++		NO_RIVAL,   // otra conexión, pero no había rival conectado para confirmar
++	};
++	// Si viene de otra conexión y hay rival conectado, le pide al rival que
++	// confirme (y devuelve nullptr); en «how» queda cómo se le dejó volver.
++	std::shared_ptr<Client> TryCompleteReconnect(Client& client,
++		const std::vector<uint32_t>& main, const std::vector<uint32_t>& side,
++		ReconnectHow& how) noexcept;
++	// Termina de devolver su puesto a quien vuelve (según el momento del match).
++	StateOpt ContinueReconnect(State::Dueling& s, Client& client,
++		const std::vector<uint32_t>& main, const std::vector<uint32_t>& side,
++		ReconnectHow how) noexcept;
++	StateOpt ContinueReconnect(State::Sidedecking& s, Client& client,
++		const std::vector<uint32_t>& main, const std::vector<uint32_t>& side,
++		ReconnectHow how) noexcept;
++	// Respuesta del rival («si» / «no») a quien vuelve desde otra conexión.
++	StateOpt ReconnectChat(State::Dueling& s, const Event::Chat& e) noexcept;
++	StateOpt ReconnectChat(State::Sidedecking& s, const Event::Chat& e) noexcept;
++	// Respuesta reconocida en el chat: 1 = sí, 0 = no, -1 = otra cosa.
++	static int ParseYesNo(std::string_view msg) noexcept;
++	// Si el mensaje es la respuesta de un rival a una confirmación pendiente,
++	// la saca de la lista y la devuelve.
++	struct ApprovalAnswer
++	{
++		bool yes;
++		PendingApproval pa;
++	};
++	std::optional<ApprovalAnswer> TakeApprovalAnswer(const Event::Chat& e) noexcept;
++	// El rival dijo que no es él: no se le deja volver.
++	void RejectReconnect(Client& client, bool betweenDuels) noexcept;
++	// Manda un mensaje a los jugadores conectados del otro equipo.
++	void SendToRivals(uint8_t team, const YGOPro::STOCMsg& msg) noexcept;
++	// Se olvida de quien intentaba volver (se desconectó o terminó el duelo).
++	bool ForgetPending(Client* client) noexcept;
++	// Anota una reconexión en «reconexiones.jsonl», junto a las repeticiones.
++	void LogReconnect(std::string_view name, std::string_view how, bool betweenDuels) const noexcept;
++	// Anota en «conexiones.jsonl» quién juega el duelo y desde qué conexión
++	// (solo una huella de la IP, no la IP), para que la página del ranking
++	// reconozca a un jugador que se cambia el nombre.
++	void LogConnections(uint64_t replayId) const noexcept;
 +	// Respuesta a «No listo» de quien está intentando volver.
 +	void HandlePendingReady(const Event::Ready& e) noexcept;
 +	// Saca a los que estaban intentando volver (el duelo o match terminó).
@@ -235,10 +323,10 @@ index e66fe3b..36b61dd 100644
  		State::Dueling& s,
  		YGOPro::STOCMsg&& msg) noexcept;
 diff --git a/src/Multirole/Room/Event.hpp b/src/Multirole/Room/Event.hpp
-index 7c0629d..2db5c1f 100644
+index 7c0629d..3260507 100644
 --- a/src/Multirole/Room/Event.hpp
 +++ b/src/Multirole/Room/Event.hpp
-@@ -44,6 +44,14 @@ struct Join
+@@ -44,6 +44,22 @@ struct Join
  	Client& client;
  };
  
@@ -250,13 +338,22 @@ index 7c0629d..2db5c1f 100644
 +	uint8_t slot;
 +};
 +
++// Reconexión: se acabó el tiempo para que el rival confirme a quien vuelve
++// desde otra conexión al puesto {team, slot}: vuelve solo.
++struct ReconnectApproval
++{
++	uint8_t team;
++	uint8_t slot;
++};
++
  struct Ready
  {
  	Client& client;
-@@ -109,6 +117,7 @@ using EventVariant = std::variant<
+@@ -109,6 +125,8 @@ using EventVariant = std::variant<
  	Event::Close,
  	Event::ConnectionLost,
  	Event::Join,
++	Event::ReconnectApproval,
 +	Event::ReconnectTimeout,
  	Event::Ready,
  	Event::Rematch,
@@ -276,7 +373,7 @@ index b0b8c51..c1c847e 100644
  }
  
 diff --git a/src/Multirole/Room/State/Dueling.cpp b/src/Multirole/Room/State/Dueling.cpp
-index e16af6d..c732762 100644
+index e16af6d..4fda1f0 100644
 --- a/src/Multirole/Room/State/Dueling.cpp
 +++ b/src/Multirole/Room/State/Dueling.cpp
 @@ -41,6 +41,9 @@ constexpr auto CORE_EXC_REASON = Context::DuelFinishReason
@@ -289,13 +386,22 @@ index e16af6d..c732762 100644
  	const auto duelSeed = svc.coreProvider.GenSeed();
  	// Enable extra rules for the duel.
  	// These are controlled simply by adding custom cards
-@@ -237,19 +240,34 @@ StateOpt Context::operator()(State::Dueling& s) noexcept
+@@ -66,6 +69,8 @@ StateOpt Context::operator()(State::Dueling& s) noexcept
+ #undef X
+ 	// Construct replay.
+ 	scriptLogger.SetReplayID(s.replayId = svc.replayManager.NewId());
++	lastReplayId = s.replayId; // Reconexión: para anotar en qué duelo fue
++	LogConnections(s.replayId); // quién juega y desde qué conexión (para el ranking)
+ 	auto CurrentTime = []()
+ 	{
+ 		using namespace std::chrono;
+@@ -237,19 +242,34 @@ StateOpt Context::operator()(State::Dueling& s) noexcept
  
  StateOpt Context::operator()(State::Dueling& s, const Event::ConnectionLost& e) noexcept
  {
 -	using Reason = DuelFinishReason::Reason;
 +	// Reconexión: quien intentaba volver y se fue.
-+	if(pendingReconnect.erase(&e.client) != 0U)
++	if(ForgetPending(&e.client))
 +		return std::nullopt;
  	const auto p = e.client.Position();
  	if(p == Client::POSITION_SPECTATOR)
@@ -327,7 +433,7 @@ index e16af6d..c732762 100644
  	SetupAsSpectator(e.client);
  	e.client.Send(MakeDuelStart());
  	e.client.Send(MakeCatchUp(true));
-@@ -500,7 +518,9 @@ std::optional<Context::DuelFinishReason> Context::Process(State::Dueling& s) noe
+@@ -500,7 +520,9 @@ std::optional<Context::DuelFinishReason> Context::Process(State::Dueling& s) noe
  		if(DoesMessageRequireAnswer(msgType))
  		{
  			SendToAllExcept(*s.replier, MakeGameMsg({MSG_WAITING}));
@@ -338,7 +444,7 @@ index e16af6d..c732762 100644
  			{
  				using namespace std::chrono;
  				uint8_t team = GetSwappedTeam(GetMessageReceivingTeam(msg));
-@@ -546,6 +566,24 @@ std::optional<Context::DuelFinishReason> Context::Process(State::Dueling& s) noe
+@@ -546,6 +568,24 @@ std::optional<Context::DuelFinishReason> Context::Process(State::Dueling& s) noe
  }
  
  StateVariant Context::Finish(State::Dueling& s, const DuelFinishReason& dfr) noexcept
@@ -365,10 +471,10 @@ index e16af6d..c732762 100644
  	if(dfr.reason != Reason::REASON_CORE_CRASHED)
 diff --git a/src/Multirole/Room/State/Reconnect.cpp b/src/Multirole/Room/State/Reconnect.cpp
 new file mode 100644
-index 0000000..42795a0
+index 0000000..04f7fa7
 --- /dev/null
 +++ b/src/Multirole/Room/State/Reconnect.cpp
-@@ -0,0 +1,334 @@
+@@ -0,0 +1,686 @@
 +// Reconexión — Anime Server by 4RMAss
 +//
 +// Si un jugador se desconecta durante el duelo (o mientras arma el side entre
@@ -380,11 +486,15 @@ index 0000000..42795a0
 +// tiempo, pierde por desconexión, como antes.
 +#include "../Context.hpp"
 +
++#include <cctype>
++#include <chrono>
 +#include <cstdlib>
++#include <ctime>
 +
 +#include <fmt/format.h>
 +
 +#include "../TimerAggregator.hpp"
++#include "../../Service/ReplayManager.hpp"
 +#include "../../YGOPro/Constants.hpp"
 +#include "../../YGOPro/CoreUtils.hpp"
 +#include "../../YGOPro/Deck.hpp"
@@ -418,6 +528,48 @@ index 0000000..42795a0
 +	if(n % 60 == 0)
 +		return fmt::format("{} {}", n / 60, (n == 60) ? "minuto" : "minutos");
 +	return fmt::format("{} segundos", n);
++}
++
++// Segundos que tiene el rival para confirmar a quien vuelve desde otra
++// conexión; si no responde, vuelve solo. 30, o RECONEXION_CONFIRMAR_SEGUNDOS
++// (de 5 a 300).
++std::chrono::seconds ApprovalWindow() noexcept
++{
++	static const auto window = []()
++	{
++		long n = 0;
++		if(const char* v = std::getenv("RECONEXION_CONFIRMAR_SEGUNDOS"); v != nullptr)
++			n = std::strtol(v, nullptr, 10);
++		if(n < 5 || n > 300)
++			n = 30;
++		return std::chrono::seconds(n);
++	}();
++	return window;
++}
++
++// Texto para JSON (entre comillas).
++std::string JsonText(std::string_view str)
++{
++	std::string out = "\"";
++	for(const char ch : str)
++	{
++		const auto c = static_cast<unsigned char>(ch);
++		if(c == '"' || c == '\\')
++		{
++			out += '\\';
++			out += ch;
++		}
++		else if(c < 0x20U)
++		{
++			out += fmt::format("\\u{:04x}", c);
++		}
++		else
++		{
++			out += ch;
++		}
++	}
++	out += '"';
++	return out;
 +}
 +
 +// Igual que en Dueling.cpp: margen que se suma al tiempo de cada jugador.
@@ -489,9 +641,11 @@ index 0000000..42795a0
 +	return true;
 +}
 +
-+std::shared_ptr<Client> Context::TryCompleteReconnect(const Event::UpdateDeck& e) noexcept
++std::shared_ptr<Client> Context::TryCompleteReconnect(Client& client,
++	const std::vector<uint32_t>& main, const std::vector<uint32_t>& side,
++	ReconnectHow& how) noexcept
 +{
-+	const auto pit = pendingReconnect.find(&e.client);
++	const auto pit = pendingReconnect.find(&client);
 +	if(pit == pendingReconnect.end())
 +		return nullptr;
 +	const auto seat = pit->second;
@@ -503,28 +657,89 @@ index 0000000..42795a0
 +	}
 +	Client& old = *dit->second;
 +	const auto* ogDeck = old.OriginalDeck();
-+	const auto deck = LoadDeck(e.main, e.side);
++	const auto deck = LoadDeck(main, side);
 +	if(ogDeck == nullptr || deck->GetCodeMap() != ogDeck->GetCodeMap())
 +	{
 +		// EDOPro ya lo marcó como listo: se le deja en «listo» para que pueda
 +		// pulsar «No listo», cambiar de deck y volver a intentarlo.
-+		e.client.SetPosition(seat);
-+		e.client.Send(MakePlayerChange(e.client, PCHANGE_TYPE_READY));
-+		e.client.SetPosition(Client::POSITION_SPECTATOR);
-+		e.client.Send(MakeChat(CHAT_MSG_TYPE_ERROR,
++		client.SetPosition(seat);
++		client.Send(MakePlayerChange(client, PCHANGE_TYPE_READY));
++		client.SetPosition(Client::POSITION_SPECTATOR);
++		client.Send(MakeChat(CHAT_MSG_TYPE_ERROR,
 +			"Ese deck no es el mismo con el que estabas jugando este duelo. "
 +			"Pulsa «No listo», elige tu deck y pulsa «Listo» otra vez."));
 +		return nullptr;
 +	}
++	// Si viene de otra conexión (por ejemplo, con datos móviles le cambia la
++	// IP), su rival tiene que confirmar que es él; si no responde, vuelve solo.
++	if(how == ReconnectHow::CHECK && client.Ip() != old.Ip())
++	{
++		bool rivalHere = false;
++		for(const auto& kv : duelists)
++			if(kv.first.first != seat.first && !IsAwaitingReconnect(*kv.second) &&
++			   !kv.second->ConnectionLost())
++				rivalHere = true;
++		if(!rivalHere)
++		{
++			how = ReconnectHow::NO_RIVAL;
++		}
++		else
++		{
++			if(const auto ait = approvals.find(seat); ait != approvals.end())
++			{
++				if(ait->second.client == &client)
++				{
++					ait->second.main = main;
++					ait->second.side = side;
++				}
++				else
++				{
++					client.Send(MakeChat(CHAT_MSG_TYPE_ERROR,
++						"Ya hay alguien esperando que el rival confirme ese "
++						"puesto. Espera un momento y vuelve a intentarlo."));
++				}
++				return nullptr;
++			}
++			approvals.emplace(seat, PendingApproval{&client, main, side});
++			const auto wait = ApprovalWindow();
++			tagg.ApprovalExpiresAfter(seat.first, seat.second, wait);
++			// Que no se acabe su tiempo para volver mientras el rival responde.
++			if(awaiting.count(seat) != 0U)
++			{
++				const auto left = tagg.ReconnectExpiry(seat.first, seat.second) -
++					std::chrono::system_clock::now();
++				const auto need = wait + std::chrono::seconds(10);
++				if(left < need)
++					tagg.ReconnectExpiresAfter(seat.first, seat.second, need);
++			}
++			SendToRivals(seat.first, MakeChat(CHAT_MSG_TYPE_INFO, fmt::format(
++				"«{}» quiere volver al duelo desde otra conexión (pasa, por "
++				"ejemplo, con los datos móviles). Si es él, escribe «si» en el "
++				"chat. Si no es él, escribe «no». Si nadie responde, vuelve solo "
++				"en {} segundos.", client.Name(), wait.count())));
++			client.Send(MakeChat(CHAT_MSG_TYPE_INFO, fmt::format(
++				"Entraste desde otra conexión: tu rival tiene que confirmar que "
++				"eres tú. Si no responde, vuelves solo en {} segundos.",
++				wait.count())));
++			return nullptr;
++		}
++	}
++	if(how == ReconnectHow::CHECK)
++		how = ReconnectHow::SAME_IP;
 +	// Es el mismo jugador: vuelve a su puesto.
 +	pendingReconnect.erase(pit);
++	if(const auto ait = approvals.find(seat); ait != approvals.end())
++	{
++		tagg.ApprovalCancel(seat.first, seat.second);
++		approvals.erase(ait);
++	}
 +	std::shared_ptr<Client> keep = old.shared_from_this();
 +	awaiting.erase(seat);
 +	tagg.ReconnectCancel(seat.first, seat.second);
-+	e.client.TakeSeatFrom(old);
++	client.TakeSeatFrom(old);
 +	{
 +		std::scoped_lock lock(mDuelists);
-+		duelists[seat] = &e.client;
++		duelists[seat] = &client;
 +	}
 +	// Si la conexión vieja seguía abierta (por ejemplo, el celular perdió la
 +	// señal y el servidor todavía no se dio cuenta), se cierra.
@@ -547,16 +762,171 @@ index 0000000..42795a0
 +		it->first->Disconnect();
 +		it = pendingReconnect.erase(it);
 +	}
-+	SendToAllExcept(e.client, MakeChat(CHAT_MSG_TYPE_INFO, fmt::format(
-+		"«{}» volvió al duelo.", e.client.Name())));
++	SendToAllExcept(client, MakeChat(CHAT_MSG_TYPE_INFO, fmt::format(
++		"«{}» volvió al duelo.", client.Name())));
 +	return keep;
 +}
++
++void Context::SendToRivals(uint8_t team, const YGOPro::STOCMsg& msg) noexcept
++{
++	for(const auto& kv : duelists)
++		if(kv.first.first != team && !IsAwaitingReconnect(*kv.second))
++			kv.second->Send(msg);
++}
++
++int Context::ParseYesNo(std::string_view msg) noexcept
++{
++	std::string t;
++	for(const char ch : msg)
++		t += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
++	const auto first = t.find_first_not_of(" \t");
++	if(first == std::string::npos)
++		return -1;
++	t = t.substr(first);
++	while(!t.empty() && (t.back() == ' ' || t.back() == '!' || t.back() == '.'))
++		t.pop_back();
++	// «SÍ» con tilde mayúscula.
++	if(const auto i = t.find("\xC3\x8D"); i != std::string::npos)
++		t.replace(i, 2U, "\xC3\xAD");
++	if(t == "si" || t == "s\xC3\xAD" || t == "s" || t == "yes" || t == "y" || t == "ok")
++		return 1;
++	if(t == "no" || t == "n")
++		return 0;
++	return -1;
++}
++
++std::optional<Context::ApprovalAnswer> Context::TakeApprovalAnswer(const Event::Chat& e) noexcept
++{
++	if(approvals.empty())
++		return std::nullopt;
++	const auto p = e.client.Position();
++	if(p == Client::POSITION_SPECTATOR)
++		return std::nullopt;
++	if(const auto dit = duelists.find(p); dit == duelists.end() || dit->second != &e.client)
++		return std::nullopt;
++	const int yn = ParseYesNo(e.msg);
++	if(yn < 0)
++		return std::nullopt;
++	for(auto it = approvals.begin(); it != approvals.end(); ++it)
++	{
++		if(it->first.first == p.first)
++			continue; // solo responde el rival
++		const auto seat = it->first;
++		ApprovalAnswer ans{yn == 1, std::move(it->second)};
++		approvals.erase(it);
++		tagg.ApprovalCancel(seat.first, seat.second);
++		return ans;
++	}
++	return std::nullopt;
++}
++
++void Context::RejectReconnect(Client& client, bool betweenDuels) noexcept
++{
++	const std::string name = client.Name();
++	pendingReconnect.erase(&client);
++	client.Send(MakeChat(CHAT_MSG_TYPE_ERROR,
++		"Tu rival dijo que no eres tú, así que no puedes volver a este duelo "
++		"desde esta conexión."));
++	client.Disconnect();
++	for(const auto& kv : duelists)
++		if(!IsAwaitingReconnect(*kv.second))
++			kv.second->Send(MakeChat(CHAT_MSG_TYPE_INFO, fmt::format(
++				"No se dejó entrar a quien decía ser «{}».", name)));
++	LogReconnect(name, "rechazado", betweenDuels);
++}
++
++bool Context::ForgetPending(Client* client) noexcept
++{
++	for(auto it = approvals.begin(); it != approvals.end(); ++it)
++	{
++		if(it->second.client != client)
++			continue;
++		tagg.ApprovalCancel(it->first.first, it->first.second);
++		SendToRivals(it->first.first, MakeChat(CHAT_MSG_TYPE_INFO,
++			"Ya no hace falta responder: quien quería volver se fue."));
++		approvals.erase(it);
++		break;
++	}
++	return pendingReconnect.erase(client) != 0U;
++}
++
++void Context::LogReconnect(std::string_view name, std::string_view how, bool betweenDuels) const noexcept
++{
++	try
++	{
++		const auto now = static_cast<long long>(std::time(nullptr));
++		svc.replayManager.AppendLine("reconexiones.jsonl", fmt::format(
++			"{{\"t\":{},\"repeticion\":{},\"jugador\":{},\"como\":{},\"entre_duelos\":{}}}",
++			now, lastReplayId, JsonText(name), JsonText(how),
++			betweenDuels ? "true" : "false"));
++	}
++	catch(...)
++	{
++	}
++}
++
++void Context::LogConnections(uint64_t replayId) const noexcept
++{
++	try
++	{
++		// Huella FNV-1a de 64 bits de la IP (la misma IP da la misma huella).
++		auto Print = [](std::string_view ip)
++		{
++			uint64_t h = 1469598103934665603ULL;
++			for(const char ch : std::string("anime-server-4rmass:") + std::string(ip))
++			{
++				h ^= static_cast<unsigned char>(ch);
++				h *= 1099511628211ULL;
++			}
++			return h;
++		};
++		std::string players;
++		for(const auto& kv : duelists)
++		{
++			if(!players.empty())
++				players += ',';
++			players += fmt::format("{{\"nombre\":{},\"red\":\"{:016x}\"}}",
++				JsonText(kv.second->Name()), Print(kv.second->Ip()));
++		}
++		const auto now = static_cast<long long>(std::time(nullptr));
++		svc.replayManager.AppendLine("conexiones.jsonl", fmt::format(
++			"{{\"t\":{},\"repeticion\":{},\"jugadores\":[{}]}}", now, replayId, players));
++	}
++	catch(...)
++	{
++	}
++}
++
++namespace
++{
++
++std::string_view HowText(int how) noexcept
++{
++	switch(how)
++	{
++	case 1: return "misma-conexion";
++	case 2: return "rival";
++	case 3: return "sin-respuesta";
++	case 4: return "sin-rival";
++	default: return "misma-conexion";
++	}
++}
++
++} // namespace
 +
 +void Context::HandlePendingReady(const Event::Ready& e) noexcept
 +{
 +	const auto pit = pendingReconnect.find(&e.client);
 +	if(pit == pendingReconnect.end() || e.value)
 +		return;
++	if(const auto ait = approvals.find(pit->second); ait != approvals.end() &&
++	   ait->second.client == &e.client)
++	{
++		tagg.ApprovalCancel(pit->second.first, pit->second.second);
++		approvals.erase(ait);
++		SendToRivals(pit->second.first, MakeChat(CHAT_MSG_TYPE_INFO,
++			"Ya no hace falta responder: lo canceló."));
++	}
 +	e.client.SetPosition(pit->second);
 +	e.client.Send(MakePlayerChange(e.client, PCHANGE_TYPE_NOT_READY));
 +	e.client.SetPosition(Client::POSITION_SPECTATOR);
@@ -571,6 +941,9 @@ index 0000000..42795a0
 +		kv.first->Disconnect();
 +	}
 +	pendingReconnect.clear();
++	for(const auto& kv : approvals)
++		tagg.ApprovalCancel(kv.first.first, kv.first.second);
++	approvals.clear();
 +}
 +
 +void Context::ReleaseAwaiting() noexcept
@@ -578,6 +951,9 @@ index 0000000..42795a0
 +	for(const auto& kv : awaiting)
 +		tagg.ReconnectCancel(kv.first.first, kv.first.second);
 +	awaiting.clear();
++	for(const auto& kv : approvals)
++		tagg.ApprovalCancel(kv.first.first, kv.first.second);
++	approvals.clear();
 +}
 +
 +void Context::StartReplierTimer(State::Dueling& s) noexcept
@@ -647,21 +1023,103 @@ index 0000000..42795a0
 +
 +/*** Durante el duelo ***/
 +
-+StateOpt Context::operator()(State::Dueling& s, const Event::UpdateDeck& e) noexcept
++StateOpt Context::ContinueReconnect(State::Dueling& s, Client& client,
++	const std::vector<uint32_t>& main, const std::vector<uint32_t>& side,
++	ReconnectHow how) noexcept
 +{
-+	const auto pit = pendingReconnect.find(&e.client);
++	const auto pit = pendingReconnect.find(&client);
 +	if(pit == pendingReconnect.end())
 +		return std::nullopt;
 +	// Si el puesto estaba esperando (desconectado), su tiempo estaba en pausa.
 +	const auto dit = duelists.find(pit->second);
 +	const bool timerPaused = dit != duelists.end() && IsAwaitingReconnect(*dit->second);
-+	const auto old = TryCompleteReconnect(e);
++	const auto old = TryCompleteReconnect(client, main, side, how);
 +	if(!old)
 +		return std::nullopt;
++	LogReconnect(client.Name(), HowText(static_cast<int>(how)), false);
 +	if(s.replier == old.get())
-+		s.replier = &e.client;
-+	ResyncDueling(s, e.client, timerPaused);
++		s.replier = &client;
++	ResyncDueling(s, client, timerPaused);
 +	return std::nullopt;
++}
++
++StateOpt Context::ContinueReconnect(State::Sidedecking& s, Client& client,
++	const std::vector<uint32_t>& main, const std::vector<uint32_t>& side,
++	ReconnectHow how) noexcept
++{
++	const auto old = TryCompleteReconnect(client, main, side, how);
++	if(!old)
++		return std::nullopt;
++	LogReconnect(client.Name(), HowText(static_cast<int>(how)), true);
++	if(s.turnChooser == old.get())
++		s.turnChooser = &client;
++	const bool sided = s.sidedecked.erase(old.get()) != 0U;
++	client.Send(MakeDuelStart());
++	if(sided)
++	{
++		s.sidedecked.insert(&client);
++		client.Send(MakeSidedeckWait());
++	}
++	else
++	{
++		client.Send(MakeAskSidedeck());
++	}
++	if(s.sidedecked.size() == duelists.size() && awaiting.empty())
++	{
++		DropPendingReconnects();
++		SendToSpectators(MakeDuelStart());
++		return State::ChoosingTurn{s.turnChooser};
++	}
++	return std::nullopt;
++}
++
++StateOpt Context::ReconnectChat(State::Dueling& s, const Event::Chat& e) noexcept
++{
++	auto ans = TakeApprovalAnswer(e);
++	if(!ans)
++		return std::nullopt;
++	if(ans->yes)
++		return ContinueReconnect(s, *ans->pa.client, ans->pa.main, ans->pa.side,
++			ReconnectHow::RIVAL_OK);
++	RejectReconnect(*ans->pa.client, false);
++	return std::nullopt;
++}
++
++StateOpt Context::ReconnectChat(State::Sidedecking& s, const Event::Chat& e) noexcept
++{
++	auto ans = TakeApprovalAnswer(e);
++	if(!ans)
++		return std::nullopt;
++	if(ans->yes)
++		return ContinueReconnect(s, *ans->pa.client, ans->pa.main, ans->pa.side,
++			ReconnectHow::RIVAL_OK);
++	RejectReconnect(*ans->pa.client, true);
++	return std::nullopt;
++}
++
++StateOpt Context::operator()(State::Dueling& s, const Event::UpdateDeck& e) noexcept
++{
++	return ContinueReconnect(s, e.client, e.main, e.side, ReconnectHow::CHECK);
++}
++
++StateOpt Context::operator()(State::Dueling& s, const Event::ReconnectApproval& e) noexcept
++{
++	const auto it = approvals.find(Client::PosType{e.team, e.slot});
++	if(it == approvals.end())
++		return std::nullopt;
++	PendingApproval pa = std::move(it->second);
++	approvals.erase(it);
++	return ContinueReconnect(s, *pa.client, pa.main, pa.side, ReconnectHow::NO_ANSWER);
++}
++
++StateOpt Context::operator()(State::Sidedecking& s, const Event::ReconnectApproval& e) noexcept
++{
++	const auto it = approvals.find(Client::PosType{e.team, e.slot});
++	if(it == approvals.end())
++		return std::nullopt;
++	PendingApproval pa = std::move(it->second);
++	approvals.erase(it);
++	return ContinueReconnect(s, *pa.client, pa.main, pa.side, ReconnectHow::NO_ANSWER);
 +}
 +
 +StateOpt Context::operator()(State::Dueling& /*unused*/, const Event::Ready& e) noexcept
@@ -704,7 +1162,7 @@ index 0000000..42795a0
 +
 +} // namespace Ignis::Multirole::Room
 diff --git a/src/Multirole/Room/State/Sidedecking.cpp b/src/Multirole/Room/State/Sidedecking.cpp
-index 1ab60dc..466308e 100644
+index 1ab60dc..f99653e 100644
 --- a/src/Multirole/Room/State/Sidedecking.cpp
 +++ b/src/Multirole/Room/State/Sidedecking.cpp
 @@ -19,21 +19,26 @@ StateOpt Context::operator()(State::Sidedecking& /*unused*/) noexcept
@@ -712,7 +1170,7 @@ index 1ab60dc..466308e 100644
  StateOpt Context::operator()(State::Sidedecking& /*unused*/, const Event::ConnectionLost& e) noexcept
  {
 +	// Reconexión: quien intentaba volver y se fue.
-+	if(pendingReconnect.erase(&e.client) != 0U)
++	if(ForgetPending(&e.client))
 +		return std::nullopt;
  	const auto p = e.client.Position();
  	if(p == Client::POSITION_SPECTATOR)
@@ -739,41 +1197,17 @@ index 1ab60dc..466308e 100644
  	SetupAsSpectator(e.client);
  	e.client.Send(MakeDuelStart());
  	e.client.Send(MakeSidedeckWait());
-@@ -42,6 +47,33 @@ StateOpt Context::operator()(State::Sidedecking& /*unused*/, const Event::Join&
+@@ -42,6 +47,9 @@ StateOpt Context::operator()(State::Sidedecking& /*unused*/, const Event::Join&
  
  StateOpt Context::operator()(State::Sidedecking& s, const Event::UpdateDeck& e) noexcept
  {
 +	// Reconexión: quien vuelve manda su deck para comprobar que es él.
 +	if(pendingReconnect.count(&e.client) != 0U)
-+	{
-+		const auto old = TryCompleteReconnect(e);
-+		if(!old)
-+			return std::nullopt;
-+		if(s.turnChooser == old.get())
-+			s.turnChooser = &e.client;
-+		const bool sided = s.sidedecked.erase(old.get()) != 0U;
-+		e.client.Send(MakeDuelStart());
-+		if(sided)
-+		{
-+			s.sidedecked.insert(&e.client);
-+			e.client.Send(MakeSidedeckWait());
-+		}
-+		else
-+		{
-+			e.client.Send(MakeAskSidedeck());
-+		}
-+		if(s.sidedecked.size() == duelists.size() && awaiting.empty())
-+		{
-+			DropPendingReconnects();
-+			SendToSpectators(MakeDuelStart());
-+			return State::ChoosingTurn{s.turnChooser};
-+		}
-+		return std::nullopt;
-+	}
++		return ContinueReconnect(s, e.client, e.main, e.side, ReconnectHow::CHECK);
  	if(e.client.Position() == Client::POSITION_SPECTATOR)
  		return std::nullopt;
  	if(s.sidedecked.count(&e.client) == 0U)
-@@ -111,8 +143,11 @@ StateOpt Context::operator()(State::Sidedecking& s, const Event::UpdateDeck& e)
+@@ -111,8 +119,11 @@ StateOpt Context::operator()(State::Sidedecking& s, const Event::UpdateDeck& e)
  		e.client.SetCurrentDeck(std::move(sideDeck));
  		s.sidedecked.insert(&e.client);
  		e.client.Send(MakeDuelStart());
@@ -787,10 +1221,10 @@ index 1ab60dc..466308e 100644
  			return State::ChoosingTurn{s.turnChooser};
  		}
 diff --git a/src/Multirole/Room/TimerAggregator.cpp b/src/Multirole/Room/TimerAggregator.cpp
-index 15731cb..70a304b 100644
+index 15731cb..10944b7 100644
 --- a/src/Multirole/Room/TimerAggregator.cpp
 +++ b/src/Multirole/Room/TimerAggregator.cpp
-@@ -10,7 +10,11 @@ namespace Ignis::Multirole::Room
+@@ -10,7 +10,15 @@ namespace Ignis::Multirole::Room
  TimerAggregator::TimerAggregator(Instance& room) :
  	room(room),
  	strand(room.Strand()),
@@ -799,11 +1233,15 @@ index 15731cb..70a304b 100644
 +	reconnectTimers({
 +		AsioTimer(strand.context()), AsioTimer(strand.context()),
 +		AsioTimer(strand.context()), AsioTimer(strand.context()),
++		AsioTimer(strand.context()), AsioTimer(strand.context())}),
++	approvalTimers({
++		AsioTimer(strand.context()), AsioTimer(strand.context()),
++		AsioTimer(strand.context()), AsioTimer(strand.context()),
 +		AsioTimer(strand.context()), AsioTimer(strand.context())})
  {}
  
  void TimerAggregator::Cancel(uint8_t team)
-@@ -37,5 +41,26 @@ AsioTimer::time_point TimerAggregator::Expiry(uint8_t team) const
+@@ -37,5 +45,54 @@ AsioTimer::time_point TimerAggregator::Expiry(uint8_t team) const
  	return timers[team].expiry();
  }
  
@@ -828,13 +1266,41 @@ index 15731cb..70a304b 100644
 +	reconnectTimers[(team * 3U) + slot].cancel();
 +}
 +
++AsioTimer::time_point TimerAggregator::ReconnectExpiry(uint8_t team, uint8_t slot) const
++{
++	if(team > 1U || slot > 2U)
++		return AsioTimer::time_point{};
++	return reconnectTimers[(team * 3U) + slot].expiry();
++}
++
++void TimerAggregator::ApprovalExpiresAfter(uint8_t team, uint8_t slot, const AsioTimer::duration& expiryTime)
++{
++	if(team > 1U || slot > 2U)
++		return;
++	const std::size_t i = (team * 3U) + slot;
++	approvalTimers[i].expires_after(expiryTime);
++	approvalTimers[i].async_wait(boost::asio::bind_executor(strand,
++	[team, slot, room = room.shared_from_this()](boost::system::error_code ec)
++	{
++		if(!ec)
++			room->Dispatch(Event::ReconnectApproval{team, slot});
++	}));
++}
++
++void TimerAggregator::ApprovalCancel(uint8_t team, uint8_t slot)
++{
++	if(team > 1U || slot > 2U)
++		return;
++	approvalTimers[(team * 3U) + slot].cancel();
++}
++
  
  } // Ignis::Multirole::Room
 diff --git a/src/Multirole/Room/TimerAggregator.hpp b/src/Multirole/Room/TimerAggregator.hpp
-index 9106d63..aee8ffa 100644
+index 9106d63..d7a7c9c 100644
 --- a/src/Multirole/Room/TimerAggregator.hpp
 +++ b/src/Multirole/Room/TimerAggregator.hpp
-@@ -27,10 +27,16 @@ public:
+@@ -27,10 +27,21 @@ public:
  
  	// Gets one timer's expiry time as an absolute time.
  	AsioTimer::time_point Expiry(uint8_t team) const;
@@ -843,11 +1309,73 @@ index 9106d63..aee8ffa 100644
 +	// puesto {team, slot} cuyo jugador se desconectó.
 +	void ReconnectExpiresAfter(uint8_t team, uint8_t slot, const AsioTimer::duration& expiryTime);
 +	void ReconnectCancel(uint8_t team, uint8_t slot);
++	AsioTimer::time_point ReconnectExpiry(uint8_t team, uint8_t slot) const;
++	// Tiempo para que el rival confirme a quien vuelve desde otra conexión.
++	void ApprovalExpiresAfter(uint8_t team, uint8_t slot, const AsioTimer::duration& expiryTime);
++	void ApprovalCancel(uint8_t team, uint8_t slot);
  private:
  	Instance& room;
  	boost::asio::io_context::strand& strand;
  	std::array<AsioTimer, 2U> timers;
 +	std::array<AsioTimer, 6U> reconnectTimers;
++	std::array<AsioTimer, 6U> approvalTimers;
  };
  
  } // Ignis::Multirole::Room
+diff --git a/src/Multirole/Service/ReplayManager.cpp b/src/Multirole/Service/ReplayManager.cpp
+index 0b0e6f3..a015d2a 100644
+--- a/src/Multirole/Service/ReplayManager.cpp
++++ b/src/Multirole/Service/ReplayManager.cpp
+@@ -1,6 +1,7 @@
+ #include "ReplayManager.hpp"
+ 
+ #include <filesystem>
++#include <fstream>
+ 
+ #include <boost/interprocess/sync/scoped_lock.hpp>
+ 
+@@ -98,6 +99,21 @@ void Service::ReplayManager::Save(uint64_t id, const YGOPro::Replay& replay) con
+ 		LOG_ERROR(I18N::REPLAY_MANAGER_UNABLE_TO_SAVE, fn.string());
+ }
+ 
++void Service::ReplayManager::AppendLine(std::string_view fileName, std::string_view line) const noexcept
++{
++	if(!save)
++		return;
++	try
++	{
++		std::scoped_lock lock(mAppend);
++		if(std::ofstream f(dir / std::string(fileName), std::ios::app); f.is_open())
++			f << line << '\n';
++	}
++	catch(...)
++	{
++	}
++}
++
+ uint64_t Service::ReplayManager::NewId() noexcept
+ {
+ 	if(!save)
+diff --git a/src/Multirole/Service/ReplayManager.hpp b/src/Multirole/Service/ReplayManager.hpp
+index d109b79..e51c5f4 100644
+--- a/src/Multirole/Service/ReplayManager.hpp
++++ b/src/Multirole/Service/ReplayManager.hpp
+@@ -27,6 +27,10 @@ public:
+ 	void Save(uint64_t id, const YGOPro::Replay& replay) const noexcept;
+ 
+ 	uint64_t NewId() noexcept;
++
++	// Reconexión (Anime Server by 4RMAss): agrega una línea a un archivo de
++	// texto de la carpeta de repeticiones (lo lee la página del ranking).
++	void AppendLine(std::string_view fileName, std::string_view line) const noexcept;
+ private:
+ 	Service::LogHandler& lh;
+ 	const bool save;
+@@ -34,6 +38,7 @@ private:
+ 	const std::filesystem::path lastId;
+ 	const std::filesystem::path lastIdLock;
+ 	std::mutex mLastId; // guarantees thread-safety
++	mutable std::mutex mAppend;
+ 	boost::interprocess::file_lock lLastId; // guarantees process-safety
+ };
+ 

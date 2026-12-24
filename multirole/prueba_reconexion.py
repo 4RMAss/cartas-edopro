@@ -15,6 +15,7 @@ Simula jugadores de EDOPro contra un Multirole ya encendido y comprueba que:
 Uso: prueba_reconexion.py --puerto 7911 --repeticiones /ruta/replays --espera 30
 """
 import argparse
+import json
 import ctypes
 import os
 import queue
@@ -31,6 +32,7 @@ VERSION = (41, 0, 11, 0)  # cliente 41.0, motor 11.0 (YGOPro/Config.hpp de Multi
 CTOS_RESPONSE, CTOS_UPDATE_DECK, CTOS_RPS, CTOS_TURN = 0x01, 0x02, 0x03, 0x04
 CTOS_PLAYER_INFO, CTOS_CREATE_GAME, CTOS_JOIN_GAME = 0x10, 0x11, 0x12
 CTOS_SURRENDER, CTOS_READY, CTOS_NOT_READY, CTOS_START = 0x14, 0x22, 0x23, 0x25
+CTOS_CHAT = 0x16
 
 STOC_GAME_MSG, STOC_ERROR, STOC_CHOOSE_RPS, STOC_CHOOSE_ORDER = 0x01, 0x02, 0x03, 0x04
 STOC_CHANGE_SIDE, STOC_WAITING_SIDE = 0x07, 0x08
@@ -119,9 +121,11 @@ def check(cond, texto):
 class Player:
     """Un jugador de EDOPro simulado."""
 
-    def __init__(self, name, port):
+    def __init__(self, name, port, ip=None):
+        """ip: desde qué dirección se conecta (127.0.0.x), para simular otra conexión."""
         self.name = name
-        self.sock = socket.create_connection(("127.0.0.1", port), timeout=10)
+        self.sock = socket.create_connection(("127.0.0.1", port), timeout=10,
+                                             source_address=(ip, 0) if ip else None)
         self.sock.settimeout(None)
         self.q = queue.Queue()
         self.closed = threading.Event()
@@ -217,6 +221,9 @@ class Player:
         if ready:
             self.send(CTOS_READY)
 
+    def chat(self, text):
+        self.send(CTOS_CHAT, text.encode("utf-16-le") + b"\0\0")
+
     def respond(self, value):
         self.send(CTOS_RESPONSE, struct.pack("<i", value))
 
@@ -306,9 +313,9 @@ def esperar_pregunta(pl, timeout=30):
     return p[0]
 
 
-def volver(name, port, room_id, deck_ok, deck_malo=None):
+def volver(name, port, room_id, deck_ok, deck_malo=None, ip=None):
     """Un jugador vuelve a la sala con su nombre. Si se da deck_malo, primero intenta con él."""
-    pl = Player(name, port)
+    pl = Player(name, port, ip)
     pl.join(room_id)
     pl.wait_type(STOC_JOIN_GAME)
     _, p = pl.wait_type(STOC_TYPE_CHANGE)
@@ -458,17 +465,100 @@ def prueba_4(port):
         pl.drop()
 
 
+def prueba_5(port):
+    print("\n5) Vuelve desde otra conexión (datos móviles): el rival confirma con «si»", flush=True)
+    room_id, a, b, f, o = nueva_sala(port, "Ivo", "Juan")
+    deck_o = DECK_A if o is a else DECK_B
+    o.drop()
+    f.wait_chat("se desconectó")
+    o2 = volver(o.name, port, room_id, deck_o, ip="127.0.0.2")
+    o2.wait_chat("tu rival tiene que confirmar")
+    check(True, f"a «{o2.name}» le avisan que su rival tiene que confirmar")
+    f.wait_chat("quiere volver al duelo desde otra conexión")
+    check(True, f"a {f.name} le preguntan si es «{o2.name}»")
+    f.chat("si")
+    ponerse_al_dia(o2)
+    f.wait_chat("volvió al duelo")
+    check(True, f"con «si» del rival, «{o2.name}» vuelve al duelo")
+    f.send(CTOS_SURRENDER)
+    o2.wait_game({MSG_WIN})
+    f.drop()
+    o2.drop()
+
+
+def prueba_6(port, confirmar):
+    print("\n6) Vuelve desde otra conexión: el rival dice «no»; después nadie responde y vuelve solo",
+          flush=True)
+    room_id, a, b, f, o = nueva_sala(port, "Kai", "Leo")
+    deck_o = DECK_A if o is a else DECK_B
+    o.drop()
+    f.wait_chat("se desconectó")
+    o2 = volver(o.name, port, room_id, deck_o, ip="127.0.0.3")
+    f.wait_chat("quiere volver al duelo desde otra conexión")
+    f.chat("no")
+    o2.wait_chat("dijo que no eres tú")
+    check(o2.closed.wait(10), "con «no» del rival, no lo deja entrar (se le cierra la conexión)")
+    f.wait_chat("No se dejó entrar")
+    check(True, f"a {f.name} le avisan que no se le dejó entrar")
+    o3 = volver(o.name, port, room_id, deck_o, ip="127.0.0.4")
+    f.wait_chat("quiere volver al duelo desde otra conexión")
+    inicio = time.time()
+    ponerse_al_dia(o3)
+    pasado = time.time() - inicio
+    check(pasado >= confirmar - 2, f"si nadie responde, vuelve solo ({pasado:.0f} s de {confirmar} s)")
+    f.wait_chat("volvió al duelo")
+    f.send(CTOS_SURRENDER)
+    o3.wait_game({MSG_WIN})
+    f.drop()
+    o3.drop()
+
+
+def leer_jsonl(carpeta, nombre):
+    try:
+        with open(os.path.join(carpeta, nombre), encoding="utf-8") as fh:
+            return [json.loads(x) for x in fh if x.strip()]
+    except OSError:
+        return None
+
+
+def prueba_7(carpeta):
+    print("\n7) Lo que se anota para la página del ranking", flush=True)
+    if not carpeta:
+        check(True, "(sin carpeta de repeticiones: no se revisa)")
+        return
+    rec = leer_jsonl(carpeta, "reconexiones.jsonl")
+    check(rec is not None, "se crea reconexiones.jsonl")
+    como = {(r["jugador"], r["como"]) for r in rec}
+    for esperado in (("Juan", "rival"), ("Leo", "rechazado"), ("Leo", "sin-respuesta")):
+        quien = next((r for r in rec if (r["jugador"], r["como"]) == esperado), None)
+        check(quien is not None and quien.get("repeticion", 0) > 0,
+              f"anota la reconexión de «{esperado[0]}» ({esperado[1]}) con su duelo")
+    check(any(c == "misma-conexion" for _n, c in como), "anota las reconexiones desde la misma conexión")
+    con = leer_jsonl(carpeta, "conexiones.jsonl")
+    check(con is not None and len(con) >= 6, f"se anota quién jugó cada duelo ({len(con or [])} duelos)")
+    redes = {}
+    for c in con or []:
+        for j in c["jugadores"]:
+            redes.setdefault(j["nombre"], set()).add(j["red"])
+    check(len(redes.get("Ana", ())) == 1 and "127.0.0.1" not in json.dumps(con),
+          "solo se guarda una huella de la conexión, no la IP")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--puerto", type=int, default=7911)
     ap.add_argument("--repeticiones", default="")
     ap.add_argument("--espera", type=int, default=30, help="RECONEXION_SEGUNDOS del servidor")
+    ap.add_argument("--confirmar", type=int, default=30, help="RECONEXION_CONFIRMAR_SEGUNDOS del servidor")
     args = ap.parse_args()
     try:
         prueba_1(args.puerto, args.repeticiones)
         prueba_2(args.puerto, args.espera)
         prueba_3(args.puerto)
         prueba_4(args.puerto)
+        prueba_5(args.puerto)
+        prueba_6(args.puerto, args.confirmar)
+        prueba_7(args.repeticiones)
     except (Falla, queue.Empty, OSError) as exc:
         print(f"\n✗ FALLÓ: {exc}", flush=True)
         return 1
