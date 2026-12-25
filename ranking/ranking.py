@@ -24,6 +24,7 @@ import lzma
 import math
 import os
 import re
+import secrets
 import shutil
 import sqlite3
 import struct
@@ -75,7 +76,7 @@ PIC_URLS = [URL_BASE[:-len("ranking/")] + "pics/{}.jpg" if URL_BASE.endswith("ra
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.69"
+VERSION = "3.70"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -529,6 +530,10 @@ def updater():
             import_repo_steals()
         except Exception as exc:
             print("No se pudieron anotar los robos de correcciones.json:", exc, flush=True)
+        try:
+            ensure_custom_repo()
+        except Exception as exc:
+            print("No se pudo agregar el repositorio de cartas custom al servidor:", exc, flush=True)
         if URL_BASE:
             try:
                 update_self()
@@ -5511,6 +5516,92 @@ def admin_conn_dismiss(f):
     with db_lock, db() as con:
         con.execute("insert or ignore into conn_dismiss(a, b) values(?,?)", key)
     return f"✅ Listo: «{a}» y «{b}» quedan como jugadores distintos."
+
+
+# ---------------------------------------------------------------------
+# Cartas custom de un grupo de amigos: el servidor (Multirole) las carga desde su repositorio aparte
+# (cartas-custom) para que se puedan jugar online. No se mezclan con cartas-edopro ni se muestran en esta
+# página, y los demás jugadores no las descargan. Se agrega una sola vez, cuando no hay salas abiertas.
+MR_CONFIG = os.environ.get("MULTIROLE_CONFIG", "/opt/multirole/config.json")
+CUSTOM_REPO = {"name": "custom", "remote": "https://github.com/4RMAss/cartas-custom",
+               "path": "./sync/custom/", "webhookPort": 45455}
+CUSTOM_STATE = os.path.join(os.path.dirname(SELF_PATH), "custom-servidor.estado")
+CUSTOM_LOG = os.path.join(os.path.dirname(SELF_PATH), "custom-servidor.log")
+CUSTOM_SH = r"""#!/bin/sh
+# Reinicia el Multirole para que cargue las cartas custom; si no arranca bien, vuelve a la configuración de antes.
+CFG="$1"; ESTADO="$2"
+echo "$(date '+%d/%m %H:%M') Reiniciando el Multirole con las cartas custom..."
+R0=$(docker inspect -f '{{.RestartCount}}' multirole 2>/dev/null || echo 0)
+INICIO=$(date -u +%Y-%m-%dT%H:%M:%S)
+docker restart multirole >/dev/null
+sleep 20
+i=0
+while [ $i -lt 90 ]; do
+  R=$(docker inspect -f '{{.RestartCount}}' multirole 2>/dev/null || echo 0)
+  RUN=$(docker inspect -f '{{.State.Running}}' multirole 2>/dev/null || echo false)
+  if [ "$R" -gt "$((R0 + 1))" ] || [ "$RUN" != "true" ]; then
+    echo "No arrancó bien: vuelvo a la configuración de antes."
+    docker logs --tail 20 multirole 2>&1
+    cat "$CFG.antes-custom" > "$CFG"
+    docker restart multirole >/dev/null
+    echo "fallo $(date '+%d/%m %H:%M')" > "$ESTADO"
+    exit 1
+  fi
+  if docker logs --since "$INICIO" multirole 2>&1 | grep -qE "Hosting will use|Initialization finished"; then
+    echo "Listo: el servidor ya carga las cartas custom."
+    exit 0
+  fi
+  i=$((i + 1))
+  sleep 10
+done
+echo "Sigue arrancando, sin errores."
+"""
+
+
+def ensure_custom_repo():
+    if os.path.exists(CUSTOM_STATE) or not os.path.isfile(MR_CONFIG):
+        return
+    with open(MR_CONFIG, encoding="utf-8") as fh:
+        cfg = json.load(fh)
+    repos = cfg.get("repos")
+    if not isinstance(repos, list):
+        return
+    if any(isinstance(r, dict) and r.get("name") == CUSTOM_REPO["name"] for r in repos):
+        open(CUSTOM_STATE, "w").write("ya estaba\n")
+        return
+    if run_cmd(["systemctl", "is-active", RECON_UNIT])[1].strip() in ("active", "activating"):
+        return  # el servidor se está cambiando (reconexión): se intenta en la próxima vuelta
+    if lobby_room_count() != 0:
+        return  # hay salas abiertas (o no se pudo ver): se intenta en la próxima vuelta
+    token = secrets.token_hex(16)
+    shutil.copy2(MR_CONFIG, MR_CONFIG + ".antes-custom")
+    repos.append(dict(CUSTOM_REPO, webhookToken=token))
+    for prov in ("dataProvider", "scriptProvider"):
+        obs = (cfg.setdefault(prov, {})).setdefault("observedRepos", [])
+        if CUSTOM_REPO["name"] not in obs:
+            obs.append(CUSTOM_REPO["name"])
+    with open(MR_CONFIG, "w", encoding="utf-8") as fh:  # en el mismo archivo (el Multirole lo tiene montado)
+        json.dump(cfg, fh, ensure_ascii=False, indent=2)
+        fh.write("\n")
+    # Que también se actualicen solas cada 15 minutos, como las cartas de cartas-edopro.
+    cron = "/etc/cron.d/multirole"
+    line = (f"*/15 * * * * root curl -fsS -X POST http://127.0.0.1:{CUSTOM_REPO['webhookPort']}/{token} "
+            ">/dev/null 2>&1\n")
+    try:
+        if os.path.isfile(cron):
+            with open(cron, "a", encoding="utf-8") as fh:
+                fh.write(line)
+    except OSError as exc:
+        print("No se pudo agregar la actualización de las cartas custom:", exc, flush=True)
+    open(CUSTOM_STATE, "w").write("hecho " + time.strftime("%d/%m %H:%M") + "\n")
+    path = os.path.join(os.path.dirname(SELF_PATH), "agregar-custom.sh")
+    open(path, "w").write(CUSTOM_SH)
+    cmd = f'sh "{path}" "{MR_CONFIG}" "{CUSTOM_STATE}" >> "{CUSTOM_LOG}" 2>&1'
+    code, _out = run_cmd(["systemd-run", "--unit", "anime-custom", "--collect", "--quiet", "/bin/sh", "-c", cmd])
+    if code != 0:
+        subprocess.Popen(["/bin/sh", "-c", cmd], start_new_session=True,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    print("Cartas custom: agregadas al servidor; reiniciando el Multirole.", flush=True)
 
 
 def known_chars():
