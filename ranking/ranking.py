@@ -76,7 +76,7 @@ PIC_URLS = [URL_BASE[:-len("ranking/")] + "pics/{}.jpg" if URL_BASE.endswith("ra
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.70"
+VERSION = "3.71"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -3667,8 +3667,10 @@ class Decks:
                     for d in c.get("decks") or []:
                         if only and d["nombre"] not in only:
                             continue
-                        if any(r["cid"] == cid for k in ("main", "extra", "side") for cid, _n in d.get(k) or []):
-                            continue
+                        nk = card_norm(r["name"] or names.get(str(r["cid"])) or "")
+                        if any(r["cid"] == cid or (nk and card_norm(names.get(str(cid)) or "") == nk)
+                               for k in ("main", "extra", "side") for cid, _n in d.get(k) or []):
+                            continue  # ya está en el deck (esa u otra versión de la carta): manda la versión del deck
                         d.setdefault(r["section"] or "main", []).append([r["cid"], 1])
                 names[str(r["cid"])] = r["name"] or names.get(str(r["cid"])) or str(r["cid"])
                 if r["type"] is not None:
