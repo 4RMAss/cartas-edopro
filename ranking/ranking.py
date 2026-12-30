@@ -76,7 +76,7 @@ PIC_URLS = [URL_BASE[:-len("ranking/")] + "pics/{}.jpg" if URL_BASE.endswith("ra
 SELF_PATH = os.path.abspath(__file__)
 UPDATE_MARK = SELF_PATH + ".actualizado"
 REJECTED = SELF_PATH + ".rechazada"  # huella de una versión que falló al arrancar (no se reinstala)
-VERSION = "3.71"
+VERSION = "3.72"
 TZ = timezone(timedelta(hours=int(os.environ.get("RANKING_TZ_HOURS", "-5"))))  # Lima
 KEEP_DAYS = int(os.environ.get("RANKING_KEEP_DAYS", "0"))  # 0 = las repeticiones no se borran por antigüedad
 # Si al disco del servidor le quedan menos de estos GB libres, se borran las repeticiones más antiguas
@@ -534,6 +534,10 @@ def updater():
             ensure_custom_repo()
         except Exception as exc:
             print("No se pudo agregar el repositorio de cartas custom al servidor:", exc, flush=True)
+        try:
+            run_tasks()
+        except Exception as exc:
+            print("No se pudo hacer una tarea pendiente:", exc, flush=True)
         if URL_BASE:
             try:
                 update_self()
@@ -709,6 +713,11 @@ def init_db():
         con.execute("create table if not exists admin_tours(tid text primary key, data text, ts integer)")
         con.execute("create table if not exists tour_scores(tid text, a text, b text, wa integer, wb integer, "
                     "primary key(tid, a, b))")
+        if "meet" not in {r[1] for r in con.execute("pragma table_info(tour_scores)")}:
+            # 0 = primer cruce de la pareja; 1 = la revancha (llave de perdedores o gran final de la doble eliminación)
+            con.execute("alter table tour_scores add column meet integer not null default 0")
+        # cambios puntuales pedidos por 4RMAss que el servidor hace una sola vez
+        con.execute("create table if not exists tareas(clave text primary key, ts integer, resultado text)")
         con.execute("create table if not exists tour_duels(file text primary key, tid text)")
         # torneos finalizados antes de su fecha de fin (botón «Finalizar torneo»), con su campeón
         con.execute("create table if not exists tour_end(tid text primary key, ts integer, champion text)")
@@ -1514,12 +1523,12 @@ def load_admin_tours():
 
 
 def load_tour_scores():
-    """{id del torneo: {(a, b): (victorias de a, victorias de b)}} puestos a mano por el admin."""
+    """{id del torneo: {(a, b): (victorias de a, victorias de b, cruce)}} puestos a mano por el admin."""
     out = {}
     try:
         with db_lock, db() as con:
-            for r in con.execute("select tid, a, b, wa, wb from tour_scores"):
-                out.setdefault(r[0], {})[(r[1], r[2])] = (int(r[3]), int(r[4]))
+            for r in con.execute("select tid, a, b, wa, wb, meet from tour_scores"):
+                out.setdefault(r[0], {})[(r[1], r[2])] = (int(r[3]), int(r[4]), int(r[5] or 0))
     except Exception:
         pass
     return out
@@ -2313,9 +2322,9 @@ def de_match(t, a, b, need, st):
             m["winner"] = a
         elif m["wb"] >= need:
             m["winner"] = b
-    if first:  # el marcador corregido a mano vale para el primer cruce de la pareja
-        ov = score_override(t, a, b)
-        if ov and score_ok(ov[0], ov[1], need, m["winner"], a, b):
+    ov = score_override(t, a, b, m["meet"])  # marcador corregido a mano para este cruce de la pareja
+    if ov:
+        if score_ok(ov[0], ov[1], need, m["winner"], a, b):
             m["wa"], m["wb"] = ov
             if m["winner"] is None:
                 m["winner"] = a if m["wa"] >= need else (b if m["wb"] >= need else None)
@@ -2406,15 +2415,30 @@ def double_elim(t, seeds):
             "third": third if third not in (None, BYE) else None}
 
 
-def score_override(t, a, b):
+def score_override(t, a, b, meet=0):
+    """Marcador puesto a mano para esa pareja en ese cruce (0 = el primero, 1 = la revancha). Solo cambia las
+    llaves: los puntos del ranking salen únicamente de los duelos jugados, así que un resultado puesto a mano
+    (p. ej. una victoria por no presentarse) no suma ni resta puntos."""
     sc = t.get("scores") or {}
     k = (a.lower(), b.lower())
-    if k in sc:
-        return sc[k]
-    if (k[1], k[0]) in sc:
-        wb, wa = sc[(k[1], k[0])]
-        return wa, wb
+    v = sc.get(k)
+    if v and (v[2] if len(v) > 2 else 0) == meet:
+        return v[0], v[1]
+    v = sc.get((k[1], k[0]))
+    if v and (v[2] if len(v) > 2 else 0) == meet:
+        return v[1], v[0]
     return None
+
+
+def save_tour_score(con, tid, a, b, wa, wb, meet=0):
+    """Guarda el marcador de una llave. Si esa pareja ya tiene guardado el de otro cruce, este va con los nombres
+    al revés (la tabla admite una fila por cada orden de la pareja)."""
+    a, b = a.lower(), b.lower()
+    row = con.execute("select meet from tour_scores where tid=? and a=? and b=?", (tid, a, b)).fetchone()
+    if row is not None and int(row[0] or 0) != meet:
+        a, b, wa, wb = b, a, wb, wa
+    con.execute("insert or replace into tour_scores(tid, a, b, wa, wb, meet) values(?,?,?,?,?,?)",
+                (tid, a, b, wa, wb, meet))
 
 
 def score_ok(wa, wb, need, winner, a, b):
@@ -4914,7 +4938,7 @@ def admin_set_score(f, form, remove):
     amap = alias_map()
 
     def drop_old(con):  # el marcador de esta llave, también si se guardó con el nombre viejo (p. ej. «+chito»)
-        for r in con.execute("select a, b from tour_scores where tid=?", (tid,)).fetchall():
+        for r in con.execute("select a, b from tour_scores where tid=? and meet=0", (tid,)).fetchall():
             if {pname(r[0], amap).lower(), pname(r[1], amap).lower()} == {a, b}:
                 con.execute("delete from tour_scores where tid=? and a=? and b=?", (tid, r[0], r[1]))
 
@@ -4943,7 +4967,7 @@ def admin_set_score(f, form, remove):
         return f"⚠ Revisa el marcador: es al mejor de {t['bo']}, así que el ganador llega a {need} y el otro queda con menos."
     with db_lock, db() as con:
         drop_old(con)
-        con.execute("insert or replace into tour_scores(tid, a, b, wa, wb) values(?,?,?,?,?)", (tid, a, b, wa, wb))
+        save_tour_score(con, tid, a, b, wa, wb)
     return f"✅ Marcador guardado: {m['a']} {wa} - {wb} {m['b']}."
 
 
@@ -5558,6 +5582,66 @@ while [ $i -lt 90 ]; do
 done
 echo "Sigue arrancando, sin errores."
 """
+
+
+TAREA_YAMI_KIIRO = "yami-vs-kiiro-por-default-2026-12-30"
+
+
+def run_tasks():
+    """Cambios puntuales pedidos por 4RMAss que el servidor hace una sola vez (quedan anotados en la tabla tareas)."""
+    with db_lock, db() as con:
+        done = {r[0] for r in con.execute("select clave from tareas")}
+    if TAREA_YAMI_KIIRO not in done and time.time() < parse_day("2027-01-08", end=True):
+        res = task_yami_kiiro()
+        print("Tarea", TAREA_YAMI_KIIRO + ":", res or "todavía no se encontró la llave", flush=True)
+        if res:
+            with db_lock, db() as con:
+                con.execute("insert or replace into tareas(clave, ts, resultado) values(?,?,?)",
+                            (TAREA_YAMI_KIIRO, int(time.time()), res))
+
+
+def task_yami_kiiro():
+    """Torneo de doble eliminación en curso: la llave de perdedores Yami vs Kiiro no se jugó y se acababa el plazo.
+    Se amplía la fecha de fin del torneo hasta el 8 de enero de 2027 y Kiiro gana esa llave por no presentarse
+    (2-0 al mejor de 3). Es un marcador puesto a mano: no suma ni resta puntos del ranking."""
+    amap = alias_map()
+    want = {pname("Yami", amap).lower(), pname("Kiiro", amap).lower()}
+    ends = load_tour_end()
+    _p, _c, tours = stats(load_duels())
+    exact, loose = [], []
+    for t in tours:
+        if t["format"] != "doble" or not t.get("admin") or t["id"] in ends or not t.get("de"):
+            continue
+        for rnd in t["de"]["lb"]:
+            for m in rnd:
+                if m["a"] in (None, BYE) or m["b"] in (None, BYE):
+                    continue
+                names = {m["a"].lower(), m["b"].lower()}
+                if names == want:
+                    exact.append((t, m))
+                elif any("yami" in n for n in names) and any("kiiro" in n for n in names):
+                    loose.append((t, m))
+    found = exact or loose
+    if len(found) != 1:
+        return None
+    t, m = found[0]
+    if m["winner"] is not None:
+        return f"La llave {m['a']} vs {m['b']} ya tenía ganador ({m['winner']}): no se cambió nada."
+    need = t["bo"] // 2 + 1
+    kiiro_a = "kiiro" in m["a"].lower() and "yami" not in m["a"].lower()
+    wa, wb = (need, 0) if kiiro_a else (0, need)
+    with db_lock, db() as con:
+        row = con.execute("select data from admin_tours where tid=?", (t["id"],)).fetchone()
+        if not row:
+            return None
+        data = json.loads(row[0])
+        old_end = str(data.get("fin") or "")
+        if old_end < "2027-01-08":
+            data["fin"] = "2027-01-08"
+            con.execute("update admin_tours set data=? where tid=?", (json.dumps(data, ensure_ascii=False), t["id"]))
+        save_tour_score(con, t["id"], m["a"], m["b"], wa, wb, m.get("meet", 0))
+    return (f"«{t['name']}»: fecha de fin {old_end} → {data.get('fin')}; llave de perdedores "
+            f"{m['a']} {wa} - {wb} {m['b']} (puesto a mano, no suma al ranking).")
 
 
 def ensure_custom_repo():
