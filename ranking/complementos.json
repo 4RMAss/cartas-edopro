@@ -66,6 +66,30 @@
    "carta": "Mysterious Cat Transformation",
    "personaje": "",
    "efecto": "Corrige dos errores: no se podía activar (le faltaba poder activarse en el Damage Step, cuando se destruye el «Stray Cat») y no invocaba a «Monster Cat» desde el Cementerio. Sirve para los gatos del juego y para los del servidor."
+  },
+  {
+   "id": 511002386,
+   "carta": "Film Magician",
+   "personaje": "",
+   "efecto": "Como en el anime: si lo ataca un monstruo del rival, en el cálculo de daño puedes hacer que su ATK y DEF pasen a ser el ATK de ese monstruo (solo en ese cálculo de daño). Sigue sin poder ser destruido en batalla. La del juego se activaba también al atacar y solo le cambiaba el ATK."
+  },
+  {
+   "id": 511001555,
+   "carta": "Instant Shutter",
+   "personaje": "",
+   "efecto": "Se Invoca como Monstruo de Efecto, como en el anime (la del juego lo hacía sin ser de Efecto ni Normal). Lo demás igual: copia al monstruo que atacó directamente y se destruye al final de la Battle Phase."
+  },
+  {
+   "id": 511003051,
+   "carta": "Critical Overlay",
+   "personaje": "",
+   "efecto": "El monstruo Invocado por Xyz con ella ahora sí se destruye en la End Phase, como dice la carta (en la del juego no se destruía)."
+  },
+  {
+   "id": 511003052,
+   "carta": "Critical Tuning",
+   "personaje": "",
+   "efecto": "El «C/C Critical Eye» pasa a Cantante con sus efectos negados pero conserva su ATK (la del juego le ponía el ATK del monstruo elegido), y el monstruo Invocado por Sincronía ahora sí se destruye en la End Phase."
   }
  ]
 }
